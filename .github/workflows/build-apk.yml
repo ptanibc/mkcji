@@ -31,7 +31,7 @@ jobs:
           IN_VNAME: ${{ github.event.inputs.version_name }}
           S_API_HASH: ${{ secrets.TG_API_HASH }}
           S_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
-          S_KS_B64: ${{ secrets.TV_KS_B64 }}
+          S_KS_B64: ${{ secrets.TV_KS_B }}
           S_KS_PASS: ${{ secrets.TV_KS_PASS }}
         run: |
           if [ -n "$CFG" ]; then
@@ -94,7 +94,7 @@ jobs:
           if [ "$HAS_KS" = "true" ] && [ -n "$KS_PASS" ]; then
             ARGS="$ARGS -PksFile=/tmp/release.p12 -PksPass=$KS_PASS -PksAlias=tgtv"
           else
-            echo "Keystore secret (TV_KS_B64 / TV_KS_PASS) nahi mila — debug key se sign hoga."
+            echo "Keystore secret (TV_KS_B / TV_KS_PASS) nahi mila — debug key se sign hoga."
           fi
           gradle --no-daemon assembleRelease $ARGS
 
