@@ -55,7 +55,7 @@ jobs:
         run: |
           curl -sL --max-time 600 -o update.apk "$APK_URL"
           echo "APK: $(stat -c %s update.apk) bytes"
-          file update.apk | grep -qi zip || { echo "APK zip nahi hai"; exit 1; }
+          [ "$(head -c 2 update.apk)" = "PK" ] || { echo "APK zip nahi hai (magic bytes galat)"; exit 1; }
 
       - name: Channel post + admin DM
         env:
