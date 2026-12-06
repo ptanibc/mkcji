@@ -1,0 +1,96 @@
+name: Post TV update (channel + DM + cleanup)
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "APK ka URL"
+        required: false
+        default: "https://github.com/ptanibc/mkcji/releases/download/v2.12-manual/RC-TV-v2.12.apk"
+      caption:
+        description: "Channel caption (pehli line 'TGTV-UPDATE <code> <name>' ho to app popup dikhayega, warna sirf file post hogi)"
+        required: false
+        default: |
+          📺 RC TV v2.12 — Live TV fix
+          Live TV me ab sirf ek section: JioStar (working channels) — PlusTV/InPlex hata diye.
+          Install: purana RC TV uninstall karke ye APK kholo (sirf ek baar manual karna hai, aage ke updates popup se chalenge).
+
+permissions:
+  contents: write
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Purane update posts delete (channel + DM)
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHANNEL_ID: "-1003904890252"
+          TG_ADMIN_ID: "1345802943"
+        run: |
+          OLD_CH=0; OLD_DM=0
+          if [ -f .github/update-state.json ]; then
+            OLD_CH=$(jq -r '.channel_msg // 0' .github/update-state.json)
+            OLD_DM=$(jq -r '.dm_msg // 0' .github/update-state.json)
+          fi
+          echo "purane ids: channel=$OLD_CH dm=$OLD_DM"
+          delmsg () {
+            [ "${2:-0}" = "0" ] && return 0
+            curl -sS --max-time 60 "https://api.telegram.org/bot${TG_TOKEN}/deleteMessage" \
+              -d "chat_id=$1" -d "message_id=$2" > /tmp/del.json || true
+            if jq -e '.ok == true' /tmp/del.json >/dev/null 2>&1; then
+              echo "purana hata: chat $1 msg $2"
+            else
+              echo "msg $2 (chat $1) pehle se nahi hai — ok"
+            fi
+          }
+          delmsg "$TG_CHANNEL_ID" "$OLD_CH"
+          delmsg "$TG_ADMIN_ID" "$OLD_DM"
+
+      - name: APK download
+        env:
+          APK_URL: ${{ github.event.inputs.apk_url }}
+        run: |
+          curl -sL --max-time 600 -o update.apk "$APK_URL"
+          echo "APK: $(stat -c %s update.apk) bytes"
+          file update.apk | grep -qi zip || { echo "APK zip nahi hai"; exit 1; }
+
+      - name: Channel post + admin DM
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHANNEL_ID: "-1003904890252"
+          TG_ADMIN_ID: "1345802943"
+          CAP: ${{ github.event.inputs.caption }}
+        run: |
+          postdoc () {
+            curl -sS --max-time 600 -o /tmp/post.json \
+              -F "chat_id=$1" -F "document=@update.apk" -F "caption=$2" \
+              "https://api.telegram.org/bot${TG_TOKEN}/sendDocument"
+          }
+          postdoc "$TG_CHANNEL_ID" "$CAP"
+          jq -e '.ok == true' /tmp/post.json >/dev/null || { cat /tmp/post.json; echo "channel post FAIL"; exit 1; }
+          CH=$(jq -r '.result.message_id' /tmp/post.json)
+          echo "channel msg: $CH"
+          printf '%s\n\n(channel msg %s · backup copy)' "$CAP" "$CH" > /tmp/cap2.txt
+          postdoc "$TG_ADMIN_ID" "$(cat /tmp/cap2.txt)"
+          jq -e '.ok == true' /tmp/post.json >/dev/null || { cat /tmp/post.json; echo "DM FAIL"; exit 1; }
+          DM=$(jq -r '.result.message_id' /tmp/post.json)
+          echo "DM msg: $DM"
+          echo "CH_ID=$CH" >> "$GITHUB_ENV"
+          echo "DM_ID=$DM" >> "$GITHUB_ENV"
+
+      - name: State save + commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -n --arg c "${CH_ID:-0}" --arg d "${DM_ID:-0}" \
+            '{channel_msg: ($c|tonumber), dm_msg: ($d|tonumber)}' > .github/update-state.json
+          git config user.name "rc-post-bot"
+          git config user.email "bot@rctv.local"
+          git add .github/update-state.json
+          git commit -m "update-state: channel msg ${CH_ID:-?}, DM msg ${DM_ID:-?} [skip ci]" || true
+          git pull --rebase -q origin main || true
+          git push -q origin main || echo "state push fail (chalega)"
+          echo "state committed"
