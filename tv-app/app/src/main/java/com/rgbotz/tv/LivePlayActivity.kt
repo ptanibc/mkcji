@@ -393,12 +393,16 @@ class LivePlayActivity : BaseActivity() {
         }
     }
 
-    /** Same channel ka strict match: id barabar, ya naam ke beech ke spaces/-/_ hata ke barabar. */
+    /** Same channel ka match: id barabar, ya naam norm karke barabar, ya quality tags (uhd/fhd/hd/sd/4k)
+     *  hata ke bhi barabar ho (v2.29 wala fuzzy — "Star Sports HD" == "Star Sports"). */
     private fun sameChannel(a: Channel, b: Channel): Boolean {
         if (a.id.isNotEmpty() && a.id == b.id) return true
         fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
         val na = norm(a.name); val nb = norm(b.name)
-        return na.isNotEmpty() && na == nb
+        if (na.isNotEmpty() && na == nb) return true
+        fun stripQ(s: String) = s.replace("uhd", "").replace("fhd", "").replace("hd", "").replace("sd", "").replace("4k", "")
+        val fa = stripQ(na); val fb = stripQ(nb)
+        return fa.length >= 3 && fb.length >= 3 && fa == fb
     }
 
     // ---------- controls ----------

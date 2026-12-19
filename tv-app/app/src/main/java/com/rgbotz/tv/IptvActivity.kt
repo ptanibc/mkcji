@@ -27,8 +27,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * IPTV tile: M3U / JSON playlist se channels (PlayZ TV style).
+ * IPTV tile: M3U / JSON playlists se channels (PlayZ TV style) — TV tile ke LEFT me wala tile.
  * Playlists:
+ *  - Sflex IPTV: v2.29 wale 4 working sflex playlists (Jio / Artl-Digital / Vzy / StarShare)
+ *  - RC TV Live: is app ke sab live channels (rctv-data + npoint + yashuu + geolive sources)
  *  - PlayZ TV: PlayZ TV 2.6 APK ke andar baked built-in playlist URL (khhjjshv.com/pro.m3u8)
  *  - India / World: iptv-org ke public playlists (hazaar channels, group-title categories)
  *  - "Apni List": user khud apna M3U/JSON URL jod sakta hai (Prefs me yaad rehta hai)
@@ -37,7 +39,9 @@ import java.net.URL
  * XXX/adult categories skip hoti hain (World list me bahut saari aati hain).
  */
 object Iptv {
-    class Src(val name: String, val url: String, val builtin: Boolean)
+    class Src(val name: String, val urls: List<String>, val builtin: Boolean) {
+        constructor(name: String, url: String, builtin: Boolean) : this(name, listOf(url), builtin)
+    }
 
     private const val PLAYZ_URL = "https://khhjjshv.com/pro.m3u8"
     private val ADULT = Regex("(xxx|porn|adult|erotic|sex|18\\+|plus\\s?18|hot\\b)", RegexOption.IGNORE_CASE)
@@ -45,6 +49,18 @@ object Iptv {
     /** Builtin playlists + user-added (long-press se remove ho sakti hain). */
     fun sources(): List<Src> {
         val out = ArrayList<Src>()
+        out.add(Src("Sflex IPTV", listOf(
+            "http://sflex.fun/Sflex-Jio/ZioTvPlus.php",
+            "https://sflex.fun/Artl-Digital/playlist.php",
+            "https://sflex.fun/SFlex-Vzy/playlist.php",
+            "https://sflex.fun/SFlex-StarShare/playlist.php",
+        ), true))
+        out.add(Src("RC TV Live", listOf(
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/channels.json",
+            "https://api.npoint.io/e112a75d034ce3281824",
+            "https://yashuu1.streamxlive.workers.dev",
+            "https://geolive.streamxlive.workers.dev/",
+        ), true))
         out.add(Src("PlayZ TV", PLAYZ_URL, true))
         out.add(Src("India", "https://iptv-org.github.io/iptv/countries/in.m3u", true))
         out.add(Src("World", "https://iptv-org.github.io/iptv/index.m3u", true))
@@ -53,14 +69,20 @@ object Iptv {
     }
 
     fun fetch(src: Src): List<Channel> {
-        val text = httpGet(src.url) ?: return emptyList()
-        return merge(parse(text))
+        val raw = ArrayList<Channel>()
+        for (u in src.urls) {
+            val text = httpGet(u) ?: continue
+            raw.addAll(parse(text))
+        }
+        return merge(raw)
     }
 
     private fun httpGet(url: String): String? = try {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000; c.readTimeout = 15_000
         c.setRequestProperty("User-Agent", Channels.UA)
+        c.setRequestProperty("Origin", "https://streamxyash.vercel.app")
+        c.setRequestProperty("Referer", "https://streamxyash.vercel.app/")
         c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
     } catch (_: Throwable) { null }
 
@@ -326,9 +348,10 @@ class IptvActivity : BaseActivity() {
         val srcs = Iptv.sources()
         if (i !in srcs.indices || srcs[i].builtin) return
         val custom = App.inst.prefs.iptvPlaylists.toMutableList()
-        val removed = custom.getOrNull(i - 3) // pehle 3 builtin hain
+        val off = srcs.count { it.builtin } // jitne builtin, custom uske baad shuru hote hain
+        val removed = custom.getOrNull(i - off)
         if (removed == null) return
-        custom.removeAt(i - 3)
+        custom.removeAt(i - off)
         App.inst.prefs.iptvPlaylists = custom
         if (cur == i) { cur = 0; App.inst.prefs.iptvPlaylist = 0; all = emptyList(); reload() }
         afterData()

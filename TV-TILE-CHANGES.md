@@ -75,3 +75,34 @@ TV tile ke **LEFT me naya cyan IPTV tile** — PlayZ TV 2.6 app ka IPTV style ab
 ### Files
 - Naya: `IptvActivity.kt` (Iptv parser/cache + screen), `activity_iptv.xml`, `dialog_iptv_url.xml`, `tile_iptv.xml`, `ic_iptv.xml`
 - Badle: `activity_main.xml` (tileIPTV), `MainActivity.kt`, `Prefs.kt` (iptvCount/Category/Playlist/Playlists/Favs), `LiveTvActivity.kt` (Channel.extras + parse/map public), `LivePlayActivity.kt` (auto-switch), `AndroidManifest.xml` (IptvActivity)
+
+## v2.29 ka unpushed code wapas + IPTV tile me sab (v2.14)
+
+RC-TV-v2.29 APK (versionCode 39) me jo changes the wo repo me push nahi hue the —
+APK se decompile karke poora wapas port kiya, aur IPTV tile me sab content dala:
+
+### Channels (TV tile) — v2.29 wale naye sources
+- **JioStar**: rctv-data `channels.json` (ptanibc/rctv-data) + npoint `e112a75d…` + yashuu worker
+- **+PlusTV**: geolive worker · **InPlex+**: yashuu worker
+- (purane lemajekaat/endless/npoint-5122 sources hat gaye — wo ab jawab nahi dete)
+- Fetch me streamxyash `Origin`/`Referer` headers (yashuu/sflex sources ke liye zaroori)
+- **M3U support**: `#EXTM3U` → `parseM3U` — `#EXTINF` (tvg-id/tvg-logo/group-title),
+  `#KODIPROP:` (`license_key` → DRM, `http-referrer/origin` → headers), `#EXTVLCOPT:http-referrer`,
+  category keywords (sport/cricket/kabaddi/football/tennis, news/khabar, movie/cinema/film,
+  music/sangeet/9xm/b4u, kid/cartoon/disney/nick/pogo)
+- `map()` me seedha `license` field bhi (buildLicense se pehle)
+
+### IPTV tile — "wo sab + is app ke sab" (multi-URL playlists)
+- `Iptv.Src` ab multi-URL hai — ek playlist chip kai sources merge karta hai
+- **Sflex IPTV** (default): v2.29 wale 4 sflex playlists (Sflex-Jio/ZioTvPlus, Artl-Digital, Vzy, StarShare)
+- **RC TV Live**: is app ke sab live channels — rctv-data + npoint + yashuu + geolive
+- **PlayZ TV** / **India** / **World** purane jaise + "+ URL" (apni lists)
+- `removePlaylist` ab builtin-count dynamically ginnta hai (5 builtin ke baad custom)
+
+### Player — v2.29 wala fuzzy channel match
+- `sameChannel` ab quality tags (`uhd/fhd/hd/sd/4k`) hata ke bhi match karta hai —
+  "Star Sports HD" == "Star Sports" (cross-server/cross-playlist auto-switch sahi channel pakadta hai)
+
+### Version
+- v2.13 (code 213) ke baad: **v2.14 (code 214)** — v2.29 (code 39) se aage, TV par update popup aayega.
+- Workflow defaults ab 214/2.14.

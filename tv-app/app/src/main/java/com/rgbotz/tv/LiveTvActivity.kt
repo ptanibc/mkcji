@@ -47,22 +47,24 @@ class LServer(val name: String, val sources: List<String>)
 
 /**
  * Live channel sources. 3 servers hain, TV tile me switch se badalte hain:
- *  - JioStar (default): JioStar+ app ke 2 workers + npoint JSON
- *  - +PlusTV: +PlusTV app ka npoint JSON (~940 channels)
- *  - InPlex+: InPlex+ app ka npoint JSON (~937 channels)
+ *  - JioStar (default): rctv-data channels.json + npoint JSON + yashuu worker
+ *  - +PlusTV: geolive worker
+ *  - InPlex+: yashuu worker
  * List merge + dedupe by name (best entry wins: HLS over DASH, extras over bare URLs).
+ * JSON (array / {channels:[]} / {data:[]}) aur M3U (#EXTM3U) dono parse hote hain —
+ * sflex-style M3U playlists isi parser se chalte hain (v2.29 wala code).
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     val SERVERS = listOf(
         LServer("JioStar", listOf(
-            "https://lemajekaat.streamxlive.workers.dev/",
-            "https://endless.livenoww.workers.dev/",
-            "https://api.npoint.io/5122554ee81206923fa7",
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/channels.json",
+            "https://api.npoint.io/e112a75d034ce3281824",
+            "https://yashuu1.streamxlive.workers.dev",
         )),
-        LServer("+PlusTV", listOf("https://api.npoint.io/9db02feba76eb297fc65")),
-        LServer("InPlex+", listOf("https://api.npoint.io/6dd4e6633c5c07b76d47")),
+        LServer("+PlusTV", listOf("https://geolive.streamxlive.workers.dev/")),
+        LServer("InPlex+", listOf("https://yashuu1.streamxlive.workers.dev")),
     )
 
     fun fetch(server: LServer): List<Channel> {
@@ -72,6 +74,9 @@ object Channels {
                 val c = URL(s).openConnection() as HttpURLConnection
                 c.connectTimeout = 12_000; c.readTimeout = 12_000
                 c.setRequestProperty("User-Agent", UA)
+                // yashuu/sflex wale sources bina ye headers ke 403 dete hain
+                c.setRequestProperty("Origin", "https://streamxyash.vercel.app")
+                c.setRequestProperty("Referer", "https://streamxyash.vercel.app/")
                 val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
                 for (o in parse(text)) map(o)?.let { raw.add(it) }
             } catch (_: Throwable) {}
@@ -81,9 +86,10 @@ object Channels {
         return byName.values.toList()
     }
 
-    /** JSON text -> raw objects (array, {channels:[]}, {data:[]} — sab chalta hai). IPTV bhi use karta hai. */
+    /** JSON text -> raw objects (array, {channels:[]}, {data:[]}). M3U bhi chalta hai. IPTV bhi use karta hai. */
     fun parse(text: String): List<JSONObject> {
         val t = text.trim()
+        if (t.startsWith("#EXTM3U")) return parseM3U(t)
         return try {
             if (t.startsWith("[")) {
                 val a = JSONArray(t)
@@ -94,6 +100,74 @@ object Channels {
                 List(arr.length()) { arr.optJSONObject(it) }.filterNotNull()
             }
         } catch (_: Throwable) { emptyList() }
+    }
+
+    // ---- M3U playlists (sflex / apni lists): #EXTINF + #KODIPROP + #EXTVLCOPT parse hote hain ----
+    private fun m3uAttr(line: String, attr: String): String {
+        val i = line.indexOf(attr)
+        if (i >= 0) {
+            val start = i + attr.length
+            val end = line.indexOf('"', start)
+            if (end > start) return line.substring(start, end)
+        }
+        return ""
+    }
+
+    private fun m3uUnq(v: String): String =
+        if (v.length >= 2 && v.startsWith("\"") && v.endsWith("\"")) v.substring(1, v.length - 1) else v
+
+    private fun m3uCat(group: String, name: String): String {
+        val s = (group + " " + name).lowercase()
+        return when {
+            listOf("sport", "cricket", "kabaddi", "football", "tennis").any { s.contains(it) } -> "Sports"
+            s.contains("news") || s.contains("khabar") -> "News"
+            listOf("movie", "cinema", "film").any { s.contains(it) } -> "Movies"
+            listOf("music", "sangeet", "9xm", "b4u").any { s.contains(it) } -> "Music"
+            listOf("kid", "cartoon", "disney", "nick", "pogo").any { s.contains(it) } -> "Kids"
+            else -> "Entertainment"
+        }
+    }
+
+    /** M3U -> JSON objects (name/url/id/logo/genre/license/headers) — map() isi se Channel banata hai. */
+    private fun parseM3U(text: String): List<JSONObject> {
+        val out = ArrayList<JSONObject>()
+        var name = ""; var logo = ""; var id = ""; var group = ""
+        var license = ""; var referer = ""; var origin = ""
+        for (line in text.split("\n")) {
+            val l = line.trim()
+            if (l.isEmpty()) continue
+            when {
+                l.startsWith("#EXTINF") -> {
+                    val comma = l.lastIndexOf(',')
+                    if (comma >= 0) name = l.substring(comma + 1).trim()
+                    id = m3uAttr(l, "tvg-id=\"")
+                    logo = m3uAttr(l, "tvg-logo=\"")
+                    group = m3uAttr(l, "group-title=\"")
+                }
+                l.startsWith("#KODIPROP:") -> when {
+                    l.contains("license_key=") -> license = m3uUnq(l.substring(l.indexOf('=') + 1))
+                    l.contains("http-referrer=") -> referer = m3uUnq(l.substring(l.indexOf('=') + 1))
+                    l.contains("http-origin=") -> origin = m3uUnq(l.substring(l.indexOf('=') + 1))
+                }
+                l.startsWith("#EXTVLCOPT:") ->
+                    if (l.contains("http-referrer=")) referer = m3uUnq(l.substring(l.indexOf('=') + 1))
+                l.startsWith("http") -> {
+                    val o = JSONObject()
+                    o.put("name", name); o.put("url", l); o.put("id", id); o.put("logo", logo)
+                    o.put("genre", m3uCat(group, name))
+                    if (license.isNotEmpty()) o.put("license", license)
+                    if (referer.isNotEmpty() || origin.isNotEmpty()) {
+                        val hd = JSONObject()
+                        if (referer.isNotEmpty()) hd.put("referer", referer)
+                        if (origin.isNotEmpty()) hd.put("origin", origin)
+                        o.put("headers", hd)
+                    }
+                    out.add(o)
+                    name = ""; logo = ""; id = ""; group = ""; license = ""; referer = ""; origin = ""
+                }
+            }
+        }
+        return out
     }
 
     /** JSON object -> Channel (sab known field-fallbacks ke saath). IPTV bhi use karta hai. */
@@ -121,7 +195,9 @@ object Channels {
         val logo = o.optString("logo").takeIf { it.isNotEmpty() && it != "null" }
             ?: o.optString("channel_logo").takeIf { it.isNotEmpty() && it != "null" } ?: ""
         val backup = o.optString("url_backup").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-        return Channel(o.optString("id"), name, logo, guessCategory(o, name), raw, backup, headers, buildLicense(o))
+        // M3U #KODIPROP wala seedha "license" field buildLicense se pehle chalta hai
+        val license = o.optString("license").takeIf { it.isNotEmpty() && it != "null" } ?: buildLicense(o)
+        return Channel(o.optString("id"), name, logo, guessCategory(o, name), raw, backup, headers, license)
     }
 
     private fun buildLicense(o: JSONObject): String {
