@@ -39,6 +39,7 @@ class Channel(
     val backup: String,
     val headers: Map<String, String>,
     val license: String,
+    val extras: List<String> = emptyList(),
 )
 
 /** Ek live TV server: apni channel-list sources. */
@@ -80,7 +81,8 @@ object Channels {
         return byName.values.toList()
     }
 
-    private fun parse(text: String): List<JSONObject> {
+    /** JSON text -> raw objects (array, {channels:[]}, {data:[]} — sab chalta hai). IPTV bhi use karta hai. */
+    fun parse(text: String): List<JSONObject> {
         val t = text.trim()
         return try {
             if (t.startsWith("[")) {
@@ -94,7 +96,8 @@ object Channels {
         } catch (_: Throwable) { emptyList() }
     }
 
-    private fun map(o: JSONObject): Channel? {
+    /** JSON object -> Channel (sab known field-fallbacks ke saath). IPTV bhi use karta hai. */
+    fun map(o: JSONObject): Channel? {
         val name = o.optString("name").ifEmpty { o.optString("channel_name") }.trim()
         if (name.isEmpty() || name.equals("null", true)) return null
         var raw = listOf("mpd_url", "m3u8_url", "url", "channel_url", "link", "stream_url")

@@ -67,6 +67,34 @@ class Prefs(ctx: Context) {
         } catch (_: Throwable) { emptySet() }
         set(v) { try { sp.edit().putString("tvFavs", JSONArray(v.sorted().toList()).toString()).apply() } catch (_: Throwable) {} }
 
+    // ---------- IPTV tile ----------
+    /** IPTV: playlist se aaye channels ka count (home tile par dikhata hai) */
+    var iptvCount: Int
+        get() = sp.getInt("iptvCount", 0)
+        set(v) { sp.edit().putInt("iptvCount", v).apply() }
+    /** IPTV: last picked category ("All", "Sports"…) — agli baar wahi khule */
+    var iptvCategory: String
+        get() = sp.getString("iptvCategory", "All") ?: "All"
+        set(v) { sp.edit().putString("iptvCategory", v).apply() }
+    /** IPTV: kaunsi playlist selected hai (index in Iptv.sources()) */
+    var iptvPlaylist: Int
+        get() = sp.getInt("iptvPlaylist", 0)
+        set(v) { sp.edit().putInt("iptvPlaylist", v).apply() }
+    /** IPTV: user-added playlist URLs (M3U/JSON) — "+ URL" se jodte hain, JSON array */
+    var iptvPlaylists: List<String>
+        get() = try {
+            val a = JSONArray(sp.getString("iptvPlaylists", "[]") ?: "[]")
+            (0 until a.length()).map { a.optString(it) }.filter { it.startsWith("http") }
+        } catch (_: Throwable) { emptyList() }
+        set(v) { try { sp.edit().putString("iptvPlaylists", JSONArray(v).toString()).apply() } catch (_: Throwable) {} }
+    /** IPTV favourites: lowercase channel names ka JSON array */
+    var iptvFavs: Set<String>
+        get() = try {
+            val a = JSONArray(sp.getString("iptvFavs", "[]") ?: "[]")
+            (0 until a.length()).map { a.optString(it).lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+        } catch (_: Throwable) { emptySet() }
+        set(v) { try { sp.edit().putString("iptvFavs", JSONArray(v.sorted().toList()).toString()).apply() } catch (_: Throwable) {} }
+
     fun pos(id: Long): Long = sp.getLong("pos_$id", 0)
     fun dur(id: Long): Long = sp.getLong("dur_$id", 0)
     fun savePos(id: Long, pos: Long, dur: Long) {

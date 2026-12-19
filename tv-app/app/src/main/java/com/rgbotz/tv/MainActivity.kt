@@ -33,11 +33,12 @@ class MainActivity : BaseActivity() {
         recent.adapter = adapter
         recent.itemAnimator = null
 
-        val tiles = listOf(R.id.tileVideos, R.id.tileMusic, R.id.tilePhotos, R.id.tileTV)
+        val tiles = listOf(R.id.tileVideos, R.id.tileMusic, R.id.tilePhotos, R.id.tileIPTV, R.id.tileTV)
         tiles.forEach { val t = findViewById<View>(it); t.findViewWithTag<View>("clip").clipToOutline = true; Focus.grow(t, 1.05f) }
         findViewById<View>(R.id.tileVideos).setOnClickListener { Nav.browse(this, "videos") }
         findViewById<View>(R.id.tileMusic).setOnClickListener { startActivity(Intent(this, MusicActivity::class.java)) }
         findViewById<View>(R.id.tilePhotos).setOnClickListener { Nav.browse(this, "photos") }
+        findViewById<View>(R.id.tileIPTV).setOnClickListener { startActivity(Intent(this, IptvActivity::class.java)) }
         findViewById<View>(R.id.tileTV).setOnClickListener { startActivity(Intent(this, LiveTvActivity::class.java)) }
         findViewById<View>(R.id.chipRefresh).setOnClickListener {
             android.widget.Toast.makeText(this, "⟳ Storage refresh ho raha hai…", android.widget.Toast.LENGTH_SHORT).show()
@@ -80,6 +81,8 @@ class MainActivity : BaseActivity() {
         findViewById<TextView>(R.id.nPhotos).text = "${Fmt.count(np)} photos"
         val ntv = app.prefs.tvCount
         findViewById<TextView>(R.id.nTV).text = if (ntv > 0) "${Fmt.count(ntv)} channels live" else "Live darshan"
+        val nip = app.prefs.iptvCount
+        findViewById<TextView>(R.id.nIPTV).text = if (nip > 0) "${Fmt.count(nip)} IPTV channels" else "M3U playlists"
         val items = lib.items().filter { it.kind != Kind.SUB }.take(8)
         adapter.set(items)
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE

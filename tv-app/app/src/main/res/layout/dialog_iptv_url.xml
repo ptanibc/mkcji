@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="420dp" android:layout_height="wrap_content" android:background="@drawable/glass_panel"
+    android:gravity="center_horizontal" android:orientation="vertical" android:padding="22dp">
+    <TextView style="@style/T.B" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="19sp" android:text="Apni playlist jodo"/>
+    <TextView style="@style/T.Sub" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center"
+        android:textSize="12sp" android:text="M3U ya JSON playlist ka URL paste karo — channels wahi se aayenge"/>
+    <EditText android:id="@+id/urlEdit" style="@style/T" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" android:background="@drawable/edit_bg" android:hint="https://…/playlist.m3u8" android:textColorHint="#80FFFFFF"
+        android:imeOptions="actionDone" android:inputType="textUri" android:maxLines="1" android:paddingStart="12dp" android:paddingEnd="12dp"
+        android:paddingTop="10dp" android:paddingBottom="10dp" android:textSize="13sp"/>
+    <TextView android:id="@+id/btnAdd" style="@style/T.B" android:layout_width="match_parent" android:layout_height="46dp" android:layout_marginTop="18dp"
+        android:background="@drawable/btn_primary" android:gravity="center" android:text="Jodo" android:textSize="16sp" android:focusable="true" android:clickable="true"/>
+    <TextView android:id="@+id/btnClose" style="@style/T.B" android:layout_width="match_parent" android:layout_height="46dp" android:layout_marginTop="10dp"
+        android:background="@drawable/btn_primary" android:gravity="center" android:text="Band karo" android:textSize="16sp" android:focusable="true" android:clickable="true"/>
+</LinearLayout>

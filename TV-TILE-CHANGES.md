@@ -47,3 +47,31 @@ TV tile me sabse upar **Server:** row aa gayi — teen servers, remote se switch
 - Har server ka apna offline cache (`live_channels_0/1/2.json`); purani single-file cache JioStar ke liye fallback hai.
 - Selected server + category yaad rehti hai (Prefs: `tvServer`).
 - Parse me naye fields bhi: `channel_logo` (logo), `channel_genre` (category chips).
+
+## IPTV tile (v2.13)
+
+TV tile ke **LEFT me naya cyan IPTV tile** — PlayZ TV 2.6 app ka IPTV style ab RC TV me.
+
+### Playlists (chips row, TV screen me sabse upar)
+- **PlayZ TV**: PlayZ TV 2.6 APK ke andar baked built-in playlist URL (`khhjjshv.com/pro.m3u8`) — note: ye domain abhi DNS me hi nahi milta (dead), jab tak owner wapas nahi layega. Baki playlists se kaam chalta hai.
+- **India**: iptv-org India M3U (~820 channels, group-title categories)
+- **World**: iptv-org World M3U (~11.5k channels) — XXX/adult categories auto-skip hoti hain
+- **+ URL**: apna M3U/JSON playlist URL jodo (PlayZ jaisa) — Prefs (`iptvPlaylists`) me yaad rehta hai; custom chip par long-press = remove
+- Har playlist ka offline cache (`iptv_channels_N.json`) — instant open, playlist down ho to bhi list dikhti hai
+
+### Channel list
+- 5-column grid + logos (tvg-logo) + category chips (group-title / naam se guess) + search + ★ Favourites (OK long-press) — TV tile jaisa hi UI
+- M3U parse: `#EXTINF` attrs, `#EXTGRP`, `#EXTVLCOPT:http-user-agent/referrer`, pipe headers (`url|User-Agent=x&Referer=y`)
+- Ek hi naam ke saare links ek channel me merge — `url -> backup -> extras[...]`
+- JSON playlists (npoint style) bhi chalte hain (`Channels.parse/map` ab public hain)
+
+### Auto-switch (naya — "channel na chale to working pe switch")
+`Channel` me `extras: List<String>` naya hai. LivePlayActivity me:
+1. **Alternates**: error par isi channel ka agla link (url → backup → extras), tried URLs yaad rehte hain (session me)
+2. **Cross-playlist**: isi naam ka channel baaki playlists ke caches me dhoond ke untried link chalao
+3. **Auto-jump**: phir bhi na chale to channel "dead" mark karke queue me agli working channel par khud switch (toast ke saath) — Up/Down zap bhi dead channels skip karta hai; sab dead ho gaye to error panel (Menu = list refresh)
+- TV (JioStar) tile ka purana chain (backup → fresh → cross-server) waise hi hai — usme extras ka fayda bhi milta hai
+
+### Files
+- Naya: `IptvActivity.kt` (Iptv parser/cache + screen), `activity_iptv.xml`, `dialog_iptv_url.xml`, `tile_iptv.xml`, `ic_iptv.xml`
+- Badle: `activity_main.xml` (tileIPTV), `MainActivity.kt`, `Prefs.kt` (iptvCount/Category/Playlist/Playlists/Favs), `LiveTvActivity.kt` (Channel.extras + parse/map public), `LivePlayActivity.kt` (auto-switch), `AndroidManifest.xml` (IptvActivity)

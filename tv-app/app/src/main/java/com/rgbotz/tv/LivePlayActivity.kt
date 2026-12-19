@@ -52,6 +52,13 @@ class LivePlayActivity : BaseActivity() {
     private var playingBackup = false
     private var freshRetried = false
     private var crossRetried = false
+    // ---- IPTV auto-switch ----
+    private var iptvMode = false
+    private var alts: List<String> = emptyList()
+    private var altIdx = 0
+    private var crossTried = false
+    private val tried = HashSet<String>()   // jo URLs ek session me fail ho chuke hain
+    private val dead = HashSet<Int>()       // jin channels par auto-switch chakka maar chuka hai
 
     companion object {
         @Volatile var queue: List<Channel> = emptyList()
@@ -66,6 +73,7 @@ class LivePlayActivity : BaseActivity() {
         setContentView(R.layout.activity_live_play)
         if (queue.isEmpty()) { finish(); return }
         index = (intent.getIntExtra("index", 0).coerceIn(0, queue.size - 1))
+        iptvMode = intent.getBooleanExtra("iptv", false)
         pv = findViewById(R.id.pv)
         controls = findViewById(R.id.controls)
         loading = findViewById(R.id.loading)
@@ -89,16 +97,41 @@ class LivePlayActivity : BaseActivity() {
         playingBackup = false
         freshRetried = false
         crossRetried = false
-        play(c.url)
+        crossTried = false
+        alts = buildList {
+            add(c.url)
+            if (c.backup.isNotEmpty()) add(c.backup)
+            c.extras.forEach { if (it.isNotEmpty()) add(it) }
+        }.distinct()
+        altIdx = alts.indexOfFirst { it !in tried }
+        if (altIdx < 0) altIdx = 0   // sab tried hain — pehla wapas try (error -> auto-switch phir chalega)
+        play(alts[altIdx])
+    }
+
+    /** Naye channel ke alts me se pehla aisa URL jo is session me fail nahi hua — mila to chalao. */
+    private fun playUntried(c: Channel): Boolean {
+        ch = c
+        playingBackup = false
+        alts = buildList {
+            add(c.url)
+            if (c.backup.isNotEmpty()) add(c.backup)
+            c.extras.forEach { if (it.isNotEmpty()) add(it) }
+        }.distinct()
+        altIdx = alts.indexOfFirst { it !in tried }
+        if (altIdx < 0) return false
+        play(alts[altIdx])
+        return true
     }
 
     private fun play(url: String) {
         val c = ch
+        tried.add(url)
         loadingText.text = "${c.name} connect ho raha hai…"
         findViewById<TextView>(R.id.title).text = c.name
         findViewById<TextView>(R.id.meta).text = buildString {
             append("Channel ${index + 1}/${queue.size}")
             if (c.category.isNotEmpty()) append(" · ").append(c.category)
+            if (altIdx > 0) append(" · link ${altIdx + 1}/${alts.size}")
             if (playingBackup) append(" · backup stream")
         }
         player?.release()
@@ -183,24 +216,32 @@ class LivePlayActivity : BaseActivity() {
             btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onPlayerError(error: PlaybackException) {
-            if (!playingBackup && ch.backup.isNotEmpty()) {
+            if (altIdx + 1 < alts.size) {
+                // isi channel ka agla link (M3U merge se ek naam ke saare URLs ek saath hote hain)
+                altIdx++
                 playingBackup = true
-                play(ch.backup)
+                play(alts[altIdx])
+            } else if (iptvMode) {
+                if (!crossTried) crossIptvRetry() else autoJump()
             } else if (!freshRetried) {
                 freshRetry()
             } else if (!crossRetried) {
                 // 404 / mara hua link: wahi channel DOOSRE server par dhoondo
                 crossServerRetry()
             } else {
-                val msg = error.cause?.message ?: error.errorCodeName
-                loading.visibility = View.GONE
-                controls.visibility = View.GONE
-                errorText.text = "${ch.name} nahi chal raha\n" + msg
-                errorPanel.visibility = View.VISIBLE
-                findViewById<View>(R.id.btnRetry).requestFocus()
-                Report.send("live_${ch.id.ifEmpty { ch.name }}", "Live TV nahi chala: ${ch.name}", msg)
+                showError(error)
             }
         }
+    }
+
+    private fun showError(error: PlaybackException) {
+        val msg = error.cause?.message ?: error.errorCodeName
+        loading.visibility = View.GONE
+        controls.visibility = View.GONE
+        errorText.text = "${ch.name} nahi chal raha\n" + msg
+        errorPanel.visibility = View.VISIBLE
+        findViewById<View>(R.id.btnRetry).requestFocus()
+        Report.send("live_${ch.id.ifEmpty { ch.name }}", "Live TV nahi chala: ${ch.name}", msg)
     }
 
     /**
@@ -223,12 +264,11 @@ class LivePlayActivity : BaseActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (fresh != null) {
-                    ch = fresh
-                    playingBackup = false // fresh ka backup bhi try ho sake
                     val q = queue.toMutableList()
                     if (index in q.indices) q[index] = fresh
                     queue = q
-                    play(fresh.url)
+                    // fresh ke alts me se pehla aisa link jo abhi fail nahi hua — warna doosre server par
+                    if (!playUntried(fresh)) crossServerRetry()
                 } else {
                     // isi server me hi nahi mila — seedha doosre servers dekho
                     crossServerRetry()
@@ -255,7 +295,11 @@ class LivePlayActivity : BaseActivity() {
                 found = try {
                     val cached = Channels.loadCache(app, i)
                     val list = if (cached.isNotEmpty()) cached else Channels.fetch(Channels.SERVERS[i])
-                    list.firstOrNull { f -> sameChannel(f, ch) }
+                    // sirf wahi candidate jiske paas kam se kam ek aisa link hai jo abhi try nahi hua
+                    // (warna playUntried false -> ye function phir khud ko hi call karta rehta)
+                    list.firstOrNull { f ->
+                        sameChannel(f, ch) && (listOf(f.url, f.backup) + f.extras).any { it.isNotEmpty() && it !in tried }
+                    }
                 } catch (_: Throwable) { null }
                 if (found != null) break
             }
@@ -263,13 +307,18 @@ class LivePlayActivity : BaseActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val f = found
                 if (f != null) {
-                    ch = f
-                    playingBackup = false   // naye server ka backup bhi chalega
                     freshRetried = true     // wapas purane server ke fresh link pe nahi jana
                     val q = queue.toMutableList()
                     if (index in q.indices) q[index] = f
                     queue = q
-                    play(f.url)
+                    // naye server ke saare links (url/backup/extras) se pehla untried chalao;
+                    // na mila to error panel (recursion nahi — candidate filter is case pehle hi rok leta hai)
+                    if (!playUntried(f)) {
+                        loading.visibility = View.GONE
+                        errorPanel.visibility = View.VISIBLE
+                        errorText.text = "${ch.name} nahi chal raha\nSab servers me try kar liya — thodi der baad dobara"
+                        findViewById<View>(R.id.btnRetry).requestFocus()
+                    }
                 } else {
                     loading.visibility = View.GONE
                     errorPanel.visibility = View.VISIBLE
@@ -278,6 +327,69 @@ class LivePlayActivity : BaseActivity() {
                     Report.send("live_${ch.id.ifEmpty { ch.name }}", "Live TV nahi chala: ${ch.name}", "backup + fresh + dusre servers — sab fail")
                 }
             }
+        }
+    }
+
+    /**
+     * IPTV auto-switch step 2: isi naam ka channel baaki playlists ke caches me dhoondo
+     * (PlayZ / India / World / apni lists) — wahan ka pehla untried link chalao.
+     */
+    private fun crossIptvRetry() {
+        crossTried = true
+        errorPanel.visibility = View.GONE
+        controls.visibility = View.GONE
+        loadingText.text = "${ch.name} — dusri playlists me dhoond rahe hain…"
+        loading.visibility = View.VISIBLE
+        App.inst.io.launch {
+            val cur = App.inst.prefs.iptvPlaylist
+            var found: Channel? = null
+            val srcs = Iptv.sources()
+            for (i in srcs.indices) {
+                if (i == cur) continue
+                found = try {
+                    Iptv.loadCache(app, i).firstOrNull { f ->
+                        Iptv.key(f.name) == Iptv.key(ch.name) &&
+                            (listOf(f.url, f.backup) + f.extras).any { it.isNotEmpty() && it !in tried }
+                    }
+                } catch (_: Throwable) { null }
+                if (found != null) break
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val f = found
+                if (f != null && !playUntried(f)) found = null
+                if (found == null) autoJump()   // kahin nahi mila — seedha agli working channel par
+                else {
+                    val q = queue.toMutableList()
+                    if (index in q.indices) q[index] = f!!
+                    queue = q
+                }
+            }
+        }
+    }
+
+    /**
+     * IPTV auto-switch ka last step: ye channel sab links me dead hai — mark karke
+     * queue me agli working channel par khud jump karte hain (sab dead ho gaye to error panel).
+     */
+    private fun autoJump() {
+        dead.add(index)
+        val q = queue
+        val next = (1..q.size).map { off -> ((index + off) % q.size + q.size) % q.size }
+            .firstOrNull { it !in dead }
+        if (next == null || next == index) {
+            loading.visibility = View.GONE
+            controls.visibility = View.GONE
+            errorPanel.visibility = View.VISIBLE
+            errorText.text = "${ch.name} nahi chal raha\nAas paas ke working channels bhi nahi mile — thodi der baad dobara (Menu = refresh)"
+            findViewById<View>(R.id.btnRetry).requestFocus()
+            Report.send("iptv_${ch.id.ifEmpty { ch.name }}", "IPTV auto-switch: ${ch.name} ke aas paas sab dead", "purra queue try ho gaya (${q.size} channels)")
+        } else {
+            loadingText.text = "${ch.name} nahi chala — ${q[next].name} par switch ho rahe hain…"
+            android.widget.Toast.makeText(this,
+                "⚠ ${ch.name} nahi chal raha — ${q[next].name} par switch kiya", android.widget.Toast.LENGTH_SHORT).show()
+            index = next
+            start(q[index])
         }
     }
 
@@ -297,7 +409,13 @@ class LivePlayActivity : BaseActivity() {
     private fun zap(delta: Int) {
         val q = queue
         if (q.isEmpty()) { finish(); return }
-        index = ((index + delta) % q.size + q.size) % q.size
+        // IPTV me dead channels skip karke next/prev working par jaate hain (sab dead to seedha agla)
+        var next = ((index + delta) % q.size + q.size) % q.size
+        if (iptvMode && dead.isNotEmpty()) {
+            next = (1..q.size).map { off -> ((index + off * delta) % q.size + q.size) % q.size }
+                .firstOrNull { it !in dead } ?: next
+        }
+        index = next
         errorPanel.visibility = View.GONE
         start(q[index])
     }
