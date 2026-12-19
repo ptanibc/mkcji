@@ -104,5 +104,6 @@ APK se decompile karke poora wapas port kiya, aur IPTV tile me sab content dala:
   "Star Sports HD" == "Star Sports" (cross-server/cross-playlist auto-switch sahi channel pakadta hai)
 
 ### Version
-- v2.13 (code 213) ke baad: **v2.14 (code 214)** — v2.29 (code 39) se aage, TV par update popup aayega.
-- Workflow defaults ab 214/2.14.
+- Update delivery Telegram popup se hi hoti hai (post-update workflow release se APK lekar channel par post karta hai) — wahi flow rakha hai.
+- Final version: **v2.30 (versionCode 230)** — v2.29 (code 39) se aage, TV par update popup aayega.
+- Workflow defaults ab 230/2.30.

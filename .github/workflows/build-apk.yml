@@ -8,11 +8,11 @@ on:
         required: false
         default: ""
       version_code:
-        description: "versionCode (optional, default 214)"
+        description: "versionCode (optional, default 230)"
         required: false
         default: ""
       version_name:
-        description: "versionName (optional, default 2.14)"
+        description: "versionName (optional, default 2.30)"
         required: false
         default: ""
 
@@ -54,8 +54,8 @@ jobs:
             TG_HASH="$S_API_HASH"
             TG_TOKEN="$S_BOT_TOKEN"
             KS_PASS="$S_KS_PASS"
-            VCODE="${IN_VCODE:-214}"
-            VNAME="${IN_VNAME:-2.14}"
+            VCODE="${IN_VCODE:-230}"
+            VNAME="${IN_VNAME:-2.30}"
             if [ -n "$S_KS_B64" ]; then echo "$S_KS_B64" | base64 -d > /tmp/release.p12; else rm -f /tmp/release.p12; fi
           fi
           # NOTE: $GITHUB_ENV agle step se active hota hai, isliye yahin local vars se check karo
@@ -90,7 +90,7 @@ jobs:
       - name: Build APK
         working-directory: tv-app
         run: |
-          ARGS="-PtgApiHash=$TG_HASH -PtgBotToken=$TG_TOKEN -PversionCode=${VCODE:-214} -PversionName=${VNAME:-2.14}"
+          ARGS="-PtgApiHash=$TG_HASH -PtgBotToken=$TG_TOKEN -PversionCode=${VCODE:-230} -PversionName=${VNAME:-2.30}"
           if [ "$HAS_KS" = "true" ] && [ -n "$KS_PASS" ]; then
             ARGS="$ARGS -PksFile=/tmp/release.p12 -PksPass=$KS_PASS -PksAlias=tgtv"
           else
@@ -99,7 +99,7 @@ jobs:
           gradle --no-daemon assembleRelease $ARGS
 
       - name: Rename APK
-        run: cp tv-app/app/build/outputs/apk/release/app-release.apk "RC-TV-v${VNAME:-2.14}.apk"
+        run: cp tv-app/app/build/outputs/apk/release/app-release.apk "RC-TV-v${VNAME:-2.30}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -111,7 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${VNAME:-2.14}"; VC="${VCODE:-214}"
+          V="${VNAME:-2.30}"; VC="${VCODE:-230}"
           APK="RC-TV-v${V}.apk"; TAG="v${V}"
           [ -f "$APK" ] || { echo "APK nahi mila: $APK"; exit 1; }
           # Isi version ka purana release/tag hata do taaki hamesha latest build hi release me rahe
@@ -138,7 +138,7 @@ jobs:
           TG_CHANNEL_ID: "-1003904890252"
           TG_ADMIN_ID: "1345802943"
         run: |
-          V="${VNAME:-2.14}"; VC="${VCODE:-214}"
+          V="${VNAME:-2.30}"; VC="${VCODE:-230}"
           APK="RC-TV-v${V}.apk"
           # 1) Storage channel me seedha post — update release, koi manual forward nahi
           echo "Post kar rahe hain: $APK -> storage channel $TG_CHANNEL_ID"
