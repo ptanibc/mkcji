@@ -39,29 +39,51 @@ class Channel(
     val backup: String,
     val headers: Map<String, String>,
     val license: String,
+    val licenseHeaders: Map<String, String> = emptyMap(),
+    val mime: String = "",
 )
 
-/** Ek live TV server: apni channel-list sources. */
+/** Ek live TV server: apni channel-list sources (JSON ya M3U — fetch khud pehchan leta hai). */
 class LServer(val name: String, val sources: List<String>)
 
 /**
- * Live channel sources. 3 servers hain, TV tile me switch se badalte hain:
- *  - JioStar (default): JioStar+ app ke 2 workers + npoint JSON
- *  - +PlusTV: +PlusTV app ka npoint JSON (~940 channels)
- *  - InPlex+: InPlex+ app ka npoint JSON (~937 channels)
- * List merge + dedupe by name (best entry wins: HLS over DASH, extras over bare URLs).
+ * Live channel sources. 5 servers hain:
+ *  - TV tile (server 0..3, chip-switch): JioStar, +PlusTV, InPlex+, JioTV+
+ *  - IPTV tile (server 4, alag screen, switcher nahi): sflex 4 playlists + iptv-org 5 lists
+ *
+ * Sources asli apps se nikale gaye hain (APKs ke andar ke config URLs):
+ *  - ZioSTAR APK: lemajekaat1.streamxlive.workers.dev (naya worker; purana lemajekaat 404 dead) + npoint
+ *  - +PlusTV APK: npoint 9db02feba76eb297fc65
+ *  - inPlex APK: npoint 6dd4e6633c5c07b76d47
+ *  - JioTV+ Flutter APK (Google Drive): npoint config → rctv-data repo ka jiotv.json (864 ch, clearkey)
+ *  - IPTV: sflex.fun ke 4 M3U (JioTv+, Airtel Digital har-2h-update, Vzy widevine, StarShare) + iptv-org
+ * List merge + dedupe by name (best entry wins: HLS/MPD over bare, extras over bare URLs).
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    const val IPTV_SERVER = 4          // SERVERS index — IPTV tile isi ko seedha kholta hai
+    const val TV_SERVER_LAST = 3       // TV section ka last index (0..3); IPTV alag section hai
+    private const val CACHE_V = 2      // cache schema — badne par purane (dead-URL) caches skip
 
     val SERVERS = listOf(
         LServer("JioStar", listOf(
-            "https://lemajekaat.streamxlive.workers.dev/",
-            "https://endless.livenoww.workers.dev/",
+            "https://lemajekaat1.streamxlive.workers.dev/",
             "https://api.npoint.io/5122554ee81206923fa7",
         )),
         LServer("+PlusTV", listOf("https://api.npoint.io/9db02feba76eb297fc65")),
         LServer("InPlex+", listOf("https://api.npoint.io/6dd4e6633c5c07b76d47")),
+        LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
+        LServer("IPTV", listOf(
+            "https://sflex.fun/Sflex-Jio/ZioTvPlus.php",
+            "https://sflex.fun/Artl-Digital/playlist.php",
+            "https://sflex.fun/SFlex-Vzy/playlist.php",
+            "https://sflex.fun/SFlex-StarShare/playlist.php",
+            "https://iptv-org.github.io/iptv/categories/sports.m3u",
+            "https://iptv-org.github.io/iptv/categories/kids.m3u",
+            "https://iptv-org.github.io/iptv/categories/animation.m3u",
+            "https://iptv-org.github.io/iptv/categories/movies.m3u",
+            "https://iptv-org.github.io/iptv/countries/in.m3u",
+        )),
     )
 
     fun fetch(server: LServer): List<Channel> {
@@ -72,7 +94,9 @@ object Channels {
                 c.connectTimeout = 12_000; c.readTimeout = 12_000
                 c.setRequestProperty("User-Agent", UA)
                 val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                for (o in parse(text)) map(o)?.let { raw.add(it) }
+                // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
+                if (text.contains("#EXTM3U") || text.contains("#EXTINF")) raw.addAll(parseM3U(text))
+                else for (o in parse(text)) map(o)?.let { raw.add(it) }
             } catch (_: Throwable) {}
         }
         val byName = LinkedHashMap<String, Channel>()
@@ -118,7 +142,8 @@ object Channels {
         val logo = o.optString("logo").takeIf { it.isNotEmpty() && it != "null" }
             ?: o.optString("channel_logo").takeIf { it.isNotEmpty() && it != "null" } ?: ""
         val backup = o.optString("url_backup").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-        return Channel(o.optString("id"), name, logo, guessCategory(o, name), raw, backup, headers, buildLicense(o))
+        return Channel(o.optString("id"), name, logo, guessCategory(o, name), raw, backup, headers,
+            buildLicense(o), emptyMap(), guessMime(raw))
     }
 
     private fun buildLicense(o: JSONObject): String {
@@ -129,7 +154,105 @@ object Channels {
         val kid = o.optString("keyId").ifEmpty { o.optString("kid").ifEmpty { o.optString("key_id") } }
         val key = o.optString("key").ifEmpty { o.optString("KID").ifEmpty { o.optString("drm_key") } }
         if (kid.isNotEmpty() && key.isNotEmpty() && kid != "null" && key != "null") return "$kid:$key"
+        // rctv-data jiotv.json schema: license = "kid:key" ya comma-joined pairs (make_jiotv_json.py ka output)
+        val lic = o.optString("license")
+        if (lic.isNotEmpty() && lic != "null" && lic.contains(':')) return lic
         return ""
+    }
+
+    private fun guessMime(url: String): String = when {
+        url.contains(".mpd") -> "mpd"
+        url.contains(".m3u8") || url.contains(".m3u") -> "hls"
+        else -> ""
+    }
+
+    // ---------------- M3U (#EXTM3U) parsing — sflex + iptv-org ----------------
+
+    private fun attr(s: String, key: String): String =
+        Regex("$key=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.trim() ?: ""
+
+    /** KODIPROP/EXTVLCOPT key → HTTP header name (canonical). Value ke quotes bhi utaar do
+     *  (#KODIPROP:http-referrer="http://..." me quotes header ko bigaad dete). */
+    private fun hdrPair(k: String, v0: String): Pair<String, String> {
+        val v = v0.trim().trim('"', '\'')
+        return when (k.lowercase()) {
+            "http-user-agent" -> "User-Agent" to v
+            "http-referrer", "referrer", "referer" -> "Referer" to v
+            "http-origin", "origin" -> "Origin" to v
+            else -> k to v
+        }
+    }
+
+    /**
+     * M3U parser: #EXTINF attrs (tvg-id/tvg-logo/group-title), #KODIPROP + #EXTVLCOPT
+     * (per-channel headers, widevine license_url|Header=Value, manifest type), URL line
+     * with optional pipe headers. Vzy (DRM), StarShare (headers), Airtel/JioTv+ (plain) — sab isi se.
+     */
+    private fun parseM3U(text: String): List<Channel> {
+        val out = ArrayList<Channel>()
+        var name = ""; var logo = ""; var group = ""; var cid = ""
+        var license = ""; var mime = ""
+        val hdr = HashMap<String, String>()
+        val licHdr = HashMap<String, String>()
+
+        fun reset() {
+            name = ""; logo = ""; group = ""; cid = ""; license = ""; mime = ""
+            hdr.clear(); licHdr.clear()
+        }
+        for (line0 in text.lines()) {
+            val line = line0.trim()
+            when {
+                line.startsWith("#EXTINF") -> {
+                    reset()
+                    val after = line.substringAfter(':', "")
+                    name = after.substringAfterLast(',').trim()
+                    if (name.isEmpty()) name = attr(after, "tvg-name")
+                    cid = attr(after, "tvg-id")
+                    logo = attr(after, "tvg-logo")
+                    group = attr(after, "group-title").ifEmpty { "Channels" }
+                }
+                line.startsWith("#KODIPROP:") || line.startsWith("#EXTVLCOPT:") -> {
+                    val kv = line.substringAfter(':')
+                    val i = kv.indexOf('=')
+                    if (i > 0) {
+                        val k = kv.substring(0, i).trim()
+                        val v = kv.substring(i + 1).trim()
+                        when {
+                            k.equals("inputstream.adaptive.license_key", true) -> {
+                                // URL|Header=Value (widevine license server) YA seedha kid:key (clearkey)
+                                val parts = v.trim().trim('"').split('|')
+                                license = parts[0].trim()
+                                for (p in parts.drop(1)) {
+                                    val e = p.indexOf('=')
+                                    if (e > 0) licHdr[p.substring(0, e).trim()] = p.substring(e + 1).trim().trim('"')
+                                }
+                            }
+                            k.equals("inputstream.adaptive.manifest_type", true) ->
+                                mime = if (v.equals("mpd", true)) "mpd" else if (v.equals("hls", true)) "hls" else ""
+                            else -> hdrPair(k, v).let { (hk, hv) -> if (hv.isNotEmpty()) hdr[hk] = hv }
+                        }
+                    }
+                }
+                line.isNotEmpty() && !line.startsWith("#") -> {
+                    var url = line
+                    val uhdr = HashMap<String, String>(hdr)
+                    if (url.contains('|')) { // url|Cookie=...|User-Agent=... style
+                        val parts = url.split('|')
+                        url = parts[0].trim()
+                        for (p in parts.drop(1)) {
+                            val e = p.indexOf('=')
+                            if (e > 0) hdrPair(p.substring(0, e).trim(), p.substring(e + 1).trim()).let { (hk, hv) -> uhdr[hk] = hv }
+                        }
+                    }
+                    if (url.startsWith("http") && name.isNotEmpty()) {
+                        val m = mime.ifEmpty { guessMime(url).ifEmpty { if (license.isNotEmpty()) "mpd" else "" } }
+                        out.add(Channel(cid, name, logo, group, url, "", uhdr, license, HashMap<String, String>(licHdr), m))
+                    }
+                    reset()
+                }
+            }
+        }
+        return out
     }
 
     private val CAT_FIELDS = listOf("group", "category", "cat", "channel_genre", "genre", "type", "language")
@@ -150,12 +273,12 @@ object Channels {
     }
 
     private fun score(ch: Channel): Int =
-        (if (ch.url.isEmpty()) 0 else 2) + (if (ch.url.contains(".m3u8")) 2 else 0) +
+        (if (ch.url.isEmpty()) 0 else 2) + (if (ch.mime == "hls") 2 else if (ch.mime == "mpd") 1 else 0) +
             (if (ch.license.isNotEmpty()) 1 else 0) + (if (ch.backup.isNotEmpty()) 1 else 0) +
             (if (ch.headers.isNotEmpty()) 1 else 0)
 
     // ---- offline cache (per server): pehli baar ke baad instant open, server down ho to bhi list dikhe ----
-    private fun cacheFile(c: Context, idx: Int) = File(c.filesDir, "live_channels_$idx.json")
+    private fun cacheFile(c: Context, idx: Int) = File(c.filesDir, "live_channels_v${CACHE_V}_$idx.json")
 
     fun saveCache(c: Context, idx: Int, list: List<Channel>) {
         try {
@@ -163,22 +286,23 @@ object Channels {
             for (ch in list) arr.put(
                 JSONObject().put("id", ch.id).put("name", ch.name).put("logo", ch.logo).put("cat", ch.category)
                     .put("url", ch.url).put("backup", ch.backup).put("hdr", JSONObject(ch.headers)).put("drm", ch.license)
+                    .put("lhdr", JSONObject(ch.licenseHeaders)).put("mime", ch.mime)
             )
             cacheFile(c, idx).writeText(arr.toString())
         } catch (_: Throwable) {}
     }
 
     fun loadCache(c: Context, idx: Int): List<Channel> {
-        // purana build ek hi file use karta tha — server 0 (JioStar) ke liye wo bhi chal jaye
-        val f = if (idx == 0 && !cacheFile(c, 0).exists()) File(c.filesDir, "live_channels.json") else cacheFile(c, idx)
         return try {
-            val arr = JSONArray(f.readText())
+            val arr = JSONArray(cacheFile(c, idx).readText())
             List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
                 val hdr = HashMap<String, String>()
                 o.optJSONObject("hdr")?.let { h -> for (k in h.keys()) hdr[k] = h.optString(k) }
+                val lhdr = HashMap<String, String>()
+                o.optJSONObject("lhdr")?.let { h -> for (k in h.keys()) lhdr[k] = h.optString(k) }
                 Channel(o.optString("id"), o.optString("name"), o.optString("logo"), o.optString("cat"),
-                    o.optString("url"), o.optString("backup"), hdr, o.optString("drm"))
+                    o.optString("url"), o.optString("backup"), hdr, o.optString("drm"), lhdr, o.optString("mime"))
             }.filter { it.url.isNotEmpty() }
         } catch (_: Throwable) { emptyList() }
     }
@@ -212,7 +336,11 @@ object LiveLogo {
     }
 }
 
-/** "TV" tile screen: server switch + category chips + channel grid + search, sab D-pad se chalta hai. */
+/**
+ * "TV" tile screen (server 0..3) aur "IPTV" tile screen (server 4) — ek hi activity.
+ * TV screen me server chips hain; IPTV screen me switcher nahi (v2.33 design).
+ * IPTV tile Intent me "server"=4 bhejta hai — prefs.tvServer (0..3) untouched rehta hai.
+ */
 class LiveTvActivity : BaseActivity() {
     companion object { const val FAV_CAT = "★ Favourites" }
     private lateinit var grid: RecyclerView
@@ -251,7 +379,9 @@ class LiveTvActivity : BaseActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) { applyFilter() }
         })
-        cur = App.inst.prefs.tvServer.coerceIn(0, Channels.SERVERS.lastIndex)
+        // IPTV tile "server"=4 bhejta hai; TV tile prefs (0..3) use karta hai
+        cur = if (intent.hasExtra("server")) intent.getIntExtra("server", 0).coerceIn(0, Channels.SERVERS.lastIndex)
+              else App.inst.prefs.tvServer.coerceIn(0, Channels.TV_SERVER_LAST)
         val cached = Channels.loadCache(this, cur)
         if (cached.isNotEmpty()) {
             all = cached
@@ -273,12 +403,13 @@ class LiveTvActivity : BaseActivity() {
                 loading.visibility = View.GONE
                 if (list.isNotEmpty()) {
                     Channels.saveCache(this@LiveTvActivity, cur, list)
-                    App.inst.prefs.tvCount = list.size
+                    if (cur == Channels.IPTV_SERVER) App.inst.prefs.tvIptvCount = list.size
+                    else App.inst.prefs.tvCount = list.size
                     all = list
                     afterData()
                     if (!search.hasFocus()) grid.post { grid.getChildAt(0)?.requestFocus() }
                 } else if (all.isEmpty()) {
-                    empty.text = "Channel list nahi aayi — internet check karke dobara try karo (ya dusra server chuno)"
+                    empty.text = "Channel list nahi aayi — internet check karke dobara try karo"
                     btnRetry.visibility = View.VISIBLE
                     emptyBox.visibility = View.VISIBLE
                     btnRetry.requestFocus()
@@ -297,6 +428,7 @@ class LiveTvActivity : BaseActivity() {
 
     private fun buildServerRow() {
         serverRow.removeAllViews()
+        if (cur == Channels.IPTV_SERVER) return  // IPTV screen me server switcher nahi — sirf IPTV content
         val label = TextView(this)
         label.text = "Server:"
         label.textSize = 12f
@@ -307,6 +439,7 @@ class LiveTvActivity : BaseActivity() {
         label.gravity = Gravity.CENTER_VERTICAL
         serverRow.addView(label)
         for ((i, s) in Channels.SERVERS.withIndex()) {
+            if (i == Channels.IPTV_SERVER) continue  // TV screen ke chips me IPTV nahi (alag tile hai)
             val chip = TextView(this)
             chip.text = if (i == cur) "● " + s.name else s.name
             chip.textSize = 12f
@@ -325,7 +458,7 @@ class LiveTvActivity : BaseActivity() {
     }
 
     private fun selectServer(i: Int) {
-        if (i == cur || i !in Channels.SERVERS.indices) return
+        if (i == cur || i !in 0..Channels.TV_SERVER_LAST) return
         cur = i
         App.inst.prefs.tvServer = i
         cat = "All"
@@ -419,7 +552,8 @@ class LiveTvActivity : BaseActivity() {
 
     private fun open(list: List<Channel>, index: Int) {
         LivePlayActivity.queue = list
-        startActivity(Intent(this, LivePlayActivity::class.java).putExtra("index", index))
+        // section bhi bhejo — player ka retry isi section ke servers me dhoondhta hai
+        startActivity(Intent(this, LivePlayActivity::class.java).putExtra("index", index).putExtra("server", cur))
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {

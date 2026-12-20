@@ -58,6 +58,10 @@ class SettingsActivity : BaseActivity() {
         row("Subtitles shuru me", if (p.subLang.isEmpty()) "Off" else "On (${langLabel(p.subLang)})") { p.subLang = if (p.subLang.isEmpty()) "en" else "" }
         row("Subtitle size", arrayOf("Chhota", "Normal", "Bada")[p.subSize]) { p.subSize = (p.subSize + 1) % 3 }
         row("Resume list saaf karo", "${p.resumeIds().size} adhoore") { p.resumeIds().forEach { p.clearPos(it) } }
+        row("Update check karo", "Naya version ho to popup khulega") {
+            val found = Updater.checkManual(this@SettingsActivity)
+            if (!found) android.widget.Toast.makeText(this, "Update nahi mila — app latest hai", android.widget.Toast.LENGTH_SHORT).show()
+        }
         row("App", "v${BuildConfig.VERSION_NAME} · bot se, bina login · media TV pe save nahi hota", null)
     }
 

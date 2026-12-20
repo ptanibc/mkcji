@@ -6,6 +6,9 @@ import org.json.JSONArray
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("rgtv", Context.MODE_PRIVATE)
 
+    /** Updater jaise internal users ke liye seedha sp access (v2.34 parity). */
+    fun getSp() = sp
+
     var cacheMb: Int
         get() = sp.getInt("cacheMb", 300)
         set(v) { sp.edit().putInt("cacheMb", v).apply() }
@@ -51,10 +54,15 @@ class Prefs(ctx: Context) {
     var tvCategory: String
         get() = sp.getString("tvCategory", "All") ?: "All"
         set(v) { sp.edit().putString("tvCategory", v).apply() }
-    /** Live TV: server switch — kaunsa server (0=JioStar, 1=+PlusTV, 2=InPlex+), agli baar wahi khule */
+    /** Live TV: server switch — kaunsa server (0=JioStar, 1=+PlusTV, 2=InPlex+, 3=JioTV+), agli baar wahi khule.
+     *  IPTV (4) alag tile hai, pref me store nahi hota — getter purani 4-asi pref bhi clamp kar deta hai. */
     var tvServer: Int
-        get() = sp.getInt("tvServer", 0)
-        set(v) { sp.edit().putInt("tvServer", v).apply() }
+        get() = sp.getInt("tvServer", 0).coerceIn(0, Channels.TV_SERVER_LAST)
+        set(v) { sp.edit().putInt("tvServer", v.coerceIn(0, Channels.TV_SERVER_LAST)).apply() }
+    /** IPTV tile: last fetched channel count (home tile par dikhata hai) */
+    var tvIptvCount: Int
+        get() = sp.getInt("tvIptvCount", 0)
+        set(v) { sp.edit().putInt("tvIptvCount", v).apply() }
     /** "" = app ke andar wala server (isi TV par), warna remote server ka URL (http://...) — Coolify/PC */
     var serverUrl: String
         get() = sp.getString("serverUrl", "") ?: ""

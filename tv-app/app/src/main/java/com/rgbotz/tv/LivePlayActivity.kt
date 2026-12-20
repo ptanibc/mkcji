@@ -12,6 +12,7 @@ import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -52,6 +53,8 @@ class LivePlayActivity : BaseActivity() {
     private var playingBackup = false
     private var freshRetried = false
     private var crossRetried = false
+    /** Kaunsa section: TV (0..3) ya IPTV (4) — retry isi section ke servers me dhoondhta hai. */
+    private var section = 0
 
     companion object {
         @Volatile var queue: List<Channel> = emptyList()
@@ -66,6 +69,8 @@ class LivePlayActivity : BaseActivity() {
         setContentView(R.layout.activity_live_play)
         if (queue.isEmpty()) { finish(); return }
         index = (intent.getIntExtra("index", 0).coerceIn(0, queue.size - 1))
+        // LiveTvActivity section bhejta hai (0..3 = TV, 4 = IPTV); purane builds ke liye pref fallback
+        section = intent.getIntExtra("server", app.prefs.tvServer.coerceIn(0, Channels.TV_SERVER_LAST))
         pv = findViewById(R.id.pv)
         controls = findViewById(R.id.controls)
         loading = findViewById(R.id.loading)
@@ -112,7 +117,7 @@ class LivePlayActivity : BaseActivity() {
             .setUserAgent(Channels.UA)
         if (c.headers.isNotEmpty()) http.setDefaultRequestProperties(c.headers)
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
-        val plan = if (c.license.isNotEmpty()) drmPlan(c.license) else null
+        val plan = if (c.license.isNotEmpty()) drmPlan(c.license, c.licenseHeaders) else null
         plan?.inlineJson?.let { json ->
             // ClearKey ki keys bina network ke inline — ExoPlayer ka default callback data: URI pe HTTP
             // karne lagta hai aur "unknown protocol: data" error deta hai (Mi TV wala bug)
@@ -129,6 +134,12 @@ class LivePlayActivity : BaseActivity() {
         p.addListener(listener)
         val item = MediaItem.Builder()
         item.setUri(url)
+        // M3U lists (.php links, bina extension) ke liye manifest type hint — warna ExoPlayer
+        // progressive samajh leta hai aur HLS/DASH nahi chalta (Vzy ke manifest.php ka case)
+        when (c.mime) {
+            "mpd" -> item.setMimeType(MimeTypes.APPLICATION_MPD)
+            "hls" -> item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
         plan?.config?.let { item.setDrmConfiguration(it) }
         p.setMediaItem(item.build())
         p.prepare()
@@ -139,10 +150,11 @@ class LivePlayActivity : BaseActivity() {
         h.removeCallbacks(hide)
     }
 
-    /** `kid:key[,kid:key]` = ClearKey inline (bina network ke); `https://…` = Widevine license server. */
+    /** `kid:key[,kid:key]` = ClearKey inline (bina network ke); `https://…` = Widevine license server
+     *  (licenseHeaders = license request ke saath bhejne wale headers, jaise Vzy ka Content-Type). */
     private class DrmPlan(val uuid: UUID, val inlineJson: String?, val config: MediaItem.DrmConfiguration?)
 
-    private fun drmPlan(license: String): DrmPlan? {
+    private fun drmPlan(license: String, licenseHeaders: Map<String, String> = emptyMap()): DrmPlan? {
         val clearKey = Regex("^([0-9a-fA-F]{32}:[0-9a-fA-F]{32})(,[0-9a-fA-F]{32}:[0-9a-fA-F]{32})*$")
         return when {
             clearKey.matches(license) -> {
@@ -156,8 +168,12 @@ class LivePlayActivity : BaseActivity() {
                 val json = JSONObject().put("type", "temporary").put("keys", keys).toString()
                 DrmPlan(C.CLEARKEY_UUID, json, null)
             }
-            license.startsWith("http") -> DrmPlan(C.WIDEVINE_UUID, null,
-                MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID).setLicenseUri(license).setMultiSession(false).build())
+            license.startsWith("http") -> {
+                val b = MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                    .setLicenseUri(license).setMultiSession(false)
+                if (licenseHeaders.isNotEmpty()) b.setLicenseRequestHeaders(licenseHeaders)
+                DrmPlan(C.WIDEVINE_UUID, null, b.build())
+            }
             else -> null
         }
     }
@@ -215,7 +231,7 @@ class LivePlayActivity : BaseActivity() {
         loading.visibility = View.VISIBLE
         App.inst.io.launch {
             val fresh = try {
-                val srv = Channels.SERVERS[App.inst.prefs.tvServer.coerceIn(0, Channels.SERVERS.lastIndex)]
+                val srv = Channels.SERVERS[section.coerceIn(0, Channels.SERVERS.lastIndex)]
                 Channels.fetch(srv).firstOrNull { f ->
                     (ch.id.isNotEmpty() && f.id == ch.id) || f.name.equals(ch.name, ignoreCase = true)
                 }
@@ -248,9 +264,12 @@ class LivePlayActivity : BaseActivity() {
         loadingText.text = "${ch.name} — dusre server me dhoond rahe hain…"
         loading.visibility = View.VISIBLE
         App.inst.io.launch {
-            val cur = App.inst.prefs.tvServer.coerceIn(0, Channels.SERVERS.lastIndex)
+            // section-guard: TV channel sirf TV servers (0..3) me, IPTV channel sirf IPTV me dhoondo
+            val cur = section.coerceIn(0, Channels.SERVERS.lastIndex)
+            val range = if (cur == Channels.IPTV_SERVER) intArrayOf(Channels.IPTV_SERVER)
+                        else intArrayOf(0, 1, 2, 3)
             var found: Channel? = null
-            for (i in Channels.SERVERS.indices) {
+            for (i in range) {
                 if (i == cur) continue
                 found = try {
                     val cached = Channels.loadCache(app, i)

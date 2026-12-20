@@ -27,7 +27,11 @@ import java.io.File
 object Updater {
     private val app get() = App.inst
     private val h = Handler(Looper.getMainLooper())
-    @Volatile var dismissed = -1
+    /** Dismissed versionCode SharedPreferences me persist ("updDis") — har launch par wahi popup
+     *  dobara nahi aata; sirf NAYA version aane par popup. (v2.34 smali feature, ab source me bhi) */
+    private var dismissed: Int
+        get() = app.prefs.getSp().getInt("updDis", -1)
+        set(v) { app.prefs.getSp().edit().putInt("updDis", v).apply() }
     private var dialog: Dialog? = null
     private var downloading = false
     private var pendingFile: File? = null
@@ -39,6 +43,16 @@ object Updater {
         if (dismissed == u.versionCode || a.isFinishing) return
         if (dialog?.isShowing == true) return
         show(a, u)
+    }
+
+    /** Settings ka manual check: dismissed reset karke naya version ho to hamesha popup dikhata hai. */
+    fun checkManual(a: Activity): Boolean {
+        app.prefs.getSp().edit().putInt("updDis", -1).apply()
+        val u = app.lib.latestUpdate
+        if (u == null || u.versionCode <= BuildConfig.VERSION_CODE || a.isFinishing) return false
+        if (dialog?.isShowing == true) return true
+        show(a, u)
+        return true
     }
 
     private fun show(a: Activity, u: UpdateInfo) {
