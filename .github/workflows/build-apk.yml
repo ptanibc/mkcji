@@ -87,12 +87,24 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Keystore alias detect
+        if: env.HAS_KS == 'true'
+        run: |
+          # Keystore ke asli alias ko keytool se nikalo (workflow me 'tgtv' hardcode tha — galat alias
+          # par packageRelease fail hota tha: "No key with alias 'tgtv' found")
+          ALIAS=$(keytool -list -keystore /tmp/release.p12 -storepass "$KS_PASS" 2>/dev/null | grep -m1 -E "Alias name:|Entry type:.*PrivateKeyEntry" | sed -E 's/.*Alias name: *//' | tr -d ',')
+          if [ -z "$ALIAS" ]; then
+            ALIAS=$(keytool -list -v -keystore /tmp/release.p12 -storepass "$KS_PASS" 2>/dev/null | grep -m1 "Alias name:" | sed 's/.*Alias name: *//' | tr -d ',')
+          fi
+          echo "KS_ALIAS=${ALIAS:-tgtv}"
+          echo "KS_ALIAS=${ALIAS:-tgtv}" >> "$GITHUB_ENV"
+
       - name: Build APK
         working-directory: tv-app
         run: |
           ARGS="-PtgApiHash=$TG_HASH -PtgBotToken=$TG_TOKEN -PversionCode=${VCODE:-11} -PversionName=${VNAME:-2.1}"
           if [ "$HAS_KS" = "true" ] && [ -n "$KS_PASS" ]; then
-            ARGS="$ARGS -PksFile=/tmp/release.p12 -PksPass=$KS_PASS -PksAlias=tgtv"
+            ARGS="$ARGS -PksFile=/tmp/release.p12 -PksPass=$KS_PASS -PksAlias=${KS_ALIAS:-tgtv}"
           else
             echo "Keystore secret (TV_KS_B / TV_KS_PASS) nahi mila — debug key se sign hoga."
           fi
