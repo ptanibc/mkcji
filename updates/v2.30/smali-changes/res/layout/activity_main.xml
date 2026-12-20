@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout android:background="@drawable/bg_app" android:layout_width="fill_parent" android:layout_height="fill_parent"
+  xmlns:android="http://schemas.android.com/apk/res/android">
+    <LinearLayout android:gravity="center_vertical" android:orientation="horizontal" android:layout_width="fill_parent" android:layout_height="wrap_content" android:layout_marginTop="24.0dip" android:layout_marginStart="45.0dip" android:layout_marginEnd="45.0dip">
+        <FrameLayout android:background="@drawable/logo_dot" android:layout_width="22.0dip" android:layout_height="22.0dip">
+            <ImageView android:layout_gravity="center" android:layout_width="14.0dip" android:layout_height="14.0dip" android:src="@drawable/ic_play" />
+        </FrameLayout>
+        <TextView android:textSize="15.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="RC TV" android:layout_marginStart="7.0dip" style="@style/T.B" />
+        <Space android:layout_width="0.0dip" android:layout_height="1.0dip" android:layout_weight="1.0" />
+        <TextView android:textSize="11.0sp" android:textColor="#ff30d158" android:id="@id/statusDot" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" style="@style/T" />
+        <TextView android:textSize="11.0sp" android:id="@id/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:layout_marginStart="5.0dip" style="@style/T.Sub" />
+        <TextClock android:textSize="14.0sp" android:textColor="#ffe8e8ec" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="15.0dip" android:format12Hour="h:mm" android:format24Hour="HH:mm" style="@style/T.B" />
+    </LinearLayout>
+    <LinearLayout android:orientation="horizontal" android:layout_width="fill_parent" android:layout_height="wrap_content" android:layout_marginTop="84.0dip" android:layout_marginStart="36.0dip" android:layout_marginEnd="36.0dip">
+        <FrameLayout android:id="@id/tileVideos" android:focusable="true" android:clickable="true" android:layout_width="0.0dip" android:layout_height="165.0dip" android:foreground="@drawable/focus_ring" android:layout_weight="1.0" android:layout_marginStart="9.0dip" android:layout_marginEnd="9.0dip">
+            <FrameLayout android:tag="clip" android:background="@drawable/tile_red" android:duplicateParentState="true" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                <View android:layout_gravity="end|center|top" android:background="@drawable/circle_deco" android:layout_width="120.0dip" android:layout_height="120.0dip" android:layout_marginTop="-30.0dip" android:layout_marginEnd="-30.0dip" />
+                <LinearLayout android:orientation="vertical" android:padding="17.0dip" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                    <ImageView android:layout_width="44.0dip" android:layout_height="44.0dip" android:src="@drawable/ic_video" />
+                    <Space android:layout_width="1.0dip" android:layout_height="0.0dip" android:layout_weight="1.0" />
+                    <TextView android:textSize="24.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Videos" style="@style/T.B" />
+                    <TextView android:textSize="12.0sp" android:textColor="#d9ffffff" android:id="@id/nVideos" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3.0dip" android:maxLines="1" style="@style/T" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@id/tileMusic" android:focusable="true" android:clickable="true" android:layout_width="0.0dip" android:layout_height="165.0dip" android:foreground="@drawable/focus_ring" android:layout_weight="1.0" android:layout_marginStart="9.0dip" android:layout_marginEnd="9.0dip">
+            <FrameLayout android:tag="clip" android:background="@drawable/tile_purple" android:duplicateParentState="true" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                <View android:layout_gravity="end|center|top" android:background="@drawable/circle_deco" android:layout_width="120.0dip" android:layout_height="120.0dip" android:layout_marginTop="-30.0dip" android:layout_marginEnd="-30.0dip" />
+                <LinearLayout android:orientation="vertical" android:padding="17.0dip" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                    <ImageView android:layout_width="44.0dip" android:layout_height="44.0dip" android:src="@drawable/ic_music" />
+                    <Space android:layout_width="1.0dip" android:layout_height="0.0dip" android:layout_weight="1.0" />
+                    <TextView android:textSize="24.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Music" style="@style/T.B" />
+                    <TextView android:textSize="12.0sp" android:textColor="#d9ffffff" android:id="@id/nMusic" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3.0dip" android:maxLines="1" style="@style/T" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@id/tilePhotos" android:focusable="true" android:clickable="true" android:layout_width="0.0dip" android:layout_height="165.0dip" android:foreground="@drawable/focus_ring" android:layout_weight="1.0" android:layout_marginStart="9.0dip" android:layout_marginEnd="9.0dip">
+            <FrameLayout android:tag="clip" android:background="@drawable/tile_teal" android:duplicateParentState="true" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                <View android:layout_gravity="end|center|top" android:background="@drawable/circle_deco" android:layout_width="120.0dip" android:layout_height="120.0dip" android:layout_marginTop="-30.0dip" android:layout_marginEnd="-30.0dip" />
+                <LinearLayout android:orientation="vertical" android:padding="17.0dip" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                    <ImageView android:layout_width="44.0dip" android:layout_height="44.0dip" android:src="@drawable/ic_photo" />
+                    <Space android:layout_width="1.0dip" android:layout_height="0.0dip" android:layout_weight="1.0" />
+                    <TextView android:textSize="24.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Photos" style="@style/T.B" />
+                    <TextView android:textSize="12.0sp" android:textColor="#d9ffffff" android:id="@id/nPhotos" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3.0dip" android:maxLines="1" style="@style/T" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+        <FrameLayout android:id="@id/iptvTile" android:focusable="true" android:clickable="true" android:layout_width="0.0dip" android:layout_height="165.0dip" android:foreground="@drawable/focus_ring" android:layout_weight="1.0" android:layout_marginStart="9.0dip" android:layout_marginEnd="9.0dip">
+            <FrameLayout android:tag="clip" android:background="@drawable/tile_iptv" android:duplicateParentState="true" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                <View android:layout_gravity="end|center|top" android:background="@drawable/circle_deco" android:layout_width="120.0dip" android:layout_height="120.0dip" android:layout_marginTop="-30.0dip" android:layout_marginEnd="-30.0dip" />
+                <LinearLayout android:orientation="vertical" android:padding="17.0dip" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                    <ImageView android:layout_width="44.0dip" android:layout_height="44.0dip" android:src="@drawable/ic_tv" />
+                    <Space android:layout_width="1.0dip" android:layout_height="0.0dip" android:layout_weight="1.0" />
+                    <TextView android:textSize="24.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="IPTV" style="@style/T.B" />
+                    <TextView android:textSize="12.0sp" android:textColor="#d9ffffff" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:text="JioTv+ · Airtel · Vzy · StarShare" style="@style/T" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+                <FrameLayout android:id="@id/tileTV" android:focusable="true" android:clickable="true" android:layout_width="0.0dip" android:layout_height="165.0dip" android:foreground="@drawable/focus_ring" android:layout_weight="1.0" android:layout_marginStart="9.0dip" android:layout_marginEnd="9.0dip">
+            <FrameLayout android:tag="clip" android:background="@drawable/tile_tv" android:duplicateParentState="true" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                <View android:layout_gravity="end|center|top" android:background="@drawable/circle_deco" android:layout_width="120.0dip" android:layout_height="120.0dip" android:layout_marginTop="-30.0dip" android:layout_marginEnd="-30.0dip" />
+                <LinearLayout android:orientation="vertical" android:padding="17.0dip" android:layout_width="fill_parent" android:layout_height="fill_parent">
+                    <ImageView android:layout_width="44.0dip" android:layout_height="44.0dip" android:src="@drawable/ic_tv" />
+                    <Space android:layout_width="1.0dip" android:layout_height="0.0dip" android:layout_weight="1.0" />
+                    <TextView android:textSize="24.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="TV" style="@style/T.B" />
+                    <TextView android:textSize="12.0sp" android:textColor="#d9ffffff" android:id="@id/nTV" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3.0dip" android:maxLines="1" style="@style/T" />
+                </LinearLayout>
+            </FrameLayout>
+        </FrameLayout>
+    </LinearLayout>
+    <LinearLayout android:orientation="horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="270.0dip" android:layout_marginStart="45.0dip">
+        <TextView android:textSize="12.0sp" android:gravity="center_vertical" android:id="@id/chipRefresh" android:background="@drawable/chip_bg" android:paddingTop="6.0dip" android:paddingBottom="6.0dip" android:focusable="true" android:clickable="true" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Refresh" android:drawablePadding="7.0dip" android:drawableStart="@drawable/ic_restart" android:paddingStart="13.0dip" android:paddingEnd="15.0dip" android:layout_marginEnd="10.0dip" style="@style/T.B" />
+        <TextView android:textSize="12.0sp" android:gravity="center_vertical" android:id="@id/chipSearch" android:background="@drawable/chip_bg" android:paddingTop="6.0dip" android:paddingBottom="6.0dip" android:focusable="true" android:clickable="true" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Search" android:drawablePadding="7.0dip" android:drawableStart="@drawable/ic_search" android:paddingStart="13.0dip" android:paddingEnd="15.0dip" android:layout_marginEnd="10.0dip" style="@style/T.B" />
+        <TextView android:textSize="12.0sp" android:gravity="center_vertical" android:id="@id/chipFolders" android:background="@drawable/chip_bg" android:paddingTop="6.0dip" android:paddingBottom="6.0dip" android:focusable="true" android:clickable="true" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Folders (#tags)" android:drawablePadding="7.0dip" android:drawableStart="@drawable/ic_folder" android:paddingStart="13.0dip" android:paddingEnd="15.0dip" android:layout_marginEnd="10.0dip" style="@style/T.B" />
+        <TextView android:textSize="12.0sp" android:gravity="center_vertical" android:id="@id/chipSettings" android:background="@drawable/chip_bg" android:paddingTop="6.0dip" android:paddingBottom="6.0dip" android:focusable="true" android:clickable="true" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Settings" android:drawablePadding="7.0dip" android:drawableStart="@drawable/ic_settings" android:paddingStart="13.0dip" android:paddingEnd="15.0dip" android:layout_marginEnd="10.0dip" style="@style/T.B" />
+    </LinearLayout>
+    <LinearLayout android:orientation="vertical" android:background="@drawable/glass" android:paddingTop="9.0dip" android:paddingBottom="6.0dip" android:layout_width="fill_parent" android:layout_height="fill_parent" android:layout_marginTop="316.0dip" android:layout_marginBottom="22.0dip" android:paddingStart="12.0dip" android:paddingEnd="12.0dip" android:layout_marginStart="45.0dip" android:layout_marginEnd="45.0dip">
+        <TextView android:textSize="12.0sp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginBottom="4.0dip" android:text="NAYA AAYA" android:layout_marginStart="5.0dip" android:letterSpacing="0.06" style="@style/T.Sub" />
+        <FrameLayout android:layout_width="fill_parent" android:layout_height="0.0dip" android:layout_weight="1.0">
+            <androidx.recyclerview.widget.RecyclerView android:id="@id/recent" android:paddingTop="2.0dip" android:paddingBottom="2.0dip" android:clipToPadding="false" android:layout_width="fill_parent" android:layout_height="fill_parent" />
+            <TextView android:textSize="13.0sp" android:gravity="center" android:layout_gravity="center" android:id="@id/empty" android:visibility="gone" android:layout_width="fill_parent" android:layout_height="wrap_content" style="@style/T.Sub" />
+        </FrameLayout>
+        </LinearLayout>
+    <TextView android:textSize="10.0sp" android:gravity="center" android:layout_gravity="bottom" android:id="@id/footer" android:layout_width="fill_parent" android:layout_height="wrap_content" android:layout_marginBottom="5.0dip" android:text="Support &amp; Love ♥ Ravi" android:alpha="0.8" style="@style/T.Sub" />
+</FrameLayout>
