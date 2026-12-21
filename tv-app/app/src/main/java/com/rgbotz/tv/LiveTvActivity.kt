@@ -62,6 +62,8 @@ class LServer(val name: String, val sources: List<String>)
  *    + Stream vibe app ke 2 packs (India All Languages Mega Pack = countries/in + 11 language lists,
  *    Hindi Live TV & Entertainment = hin). v2.37 se theme lists (sports/kids/animation/movies) hati —
  *    1917 foreign channels; ab indiaOnly() filter har iptv-org list pe sirf .in (tvg-id) rakhta hai.
+ *    v2.38 se StarShare pe bhi groupIndiaOnly() — 15031 ch ke 162 groups me se sirf 39 India groups
+ *    (INDIA|*, HINDI|*, regional langs, SPORTS|INDIA) + foreign name-prefix guard ("BD:", "UK:").
  * List merge + dedupe by name (best entry wins: HLS/MPD over bare, extras over bare URLs).
  */
 object Channels {
@@ -127,6 +129,58 @@ object Channels {
         return out.toString()
     }
 
+    // StarShare (sflex) ka India group allow-list (v2.38 — "india ke alawa sab country hatao").
+    // 15031 channels / 162 groups me se sirf 39 India groups (INDIA|*, HINDI|*, regional langs,
+    // SPORTS | INDIA) — baaki USA/CANADA/AUSTRALIA/EUROPE/AFRICA/MIDDLE-EAST/PAKISTAN/foreign
+    // sports (ESPN+/TSN+/beIN/VICTORY+ bhi US hai) drop.
+    private val INDIA_GROUPS = setOf(
+        "ASSAMESE | TV", "BENGALI | MOVIES 24/7", "BENGALI | TV", "BIGG BOSS 24X7", "BHOJPURI | TV",
+        "GUJARATI | TV", "HINDI | AMAZON MOVIES 24/7", "HINDI | MOVIES & ACTORS 24/7",
+        "HINDI | MOVIES 24/7", "HINDI | NETFLIX MOVIES 24/7", "HINDI | SINGERS 24/7",
+        "HINDI | WEB SERIES 24/7", "INDIA | ACTIVE", "INDIA | DOCUMENTARY", "INDIA | ENGLISH MOVIES",
+        "INDIA | ENTERTAINMENT", "INDIA | HINDI MOVIES", "INDIA | KIDS", "INDIA | MUSIC",
+        "INDIA | NEWS", "INDIA | SD", "KANNADA | MOVIES 24/7", "KANNADA | TV",
+        "MALAYALAM | ENTERTAINMENT", "MALAYALAM | MOVIES", "MALAYALAM | NEWS", "MALAYALAM | SONGS",
+        "MARATHI | TV", "ODIA | TV", "PUNJABI | MOVIES 24/7", "PUNJABI | SINGERS 24/7",
+        "PUNJABI | TV", "SPORTS | INDIA", "TAMIL | ENTERTAINMENT", "TAMIL | MOVIES",
+        "TAMIL | NEWS", "TAMIL | TV", "TELUGU | MOVIES 24/7", "TELUGU | TV",
+    )
+
+    // Kept group ke andar bhi strays hote hain ("BD: BIGG BOSS BANGLA", "USA: NICK JR",
+    // "PB | PTC PUNJABI | UK", "GURUSIKH SABHA CANADA LIVE") — naam jisme foreign country-word
+    // shuru ya suffix me ho wo drop. Word-boundary lookarounds hain, isliye "DUKHNIVARAN",
+    // "MUKESH", "SUKHWINDER", "UTSAV PLUS" jaise substrings wale Indian naam safe rehte hain.
+    private val NAME_START_FOREIGN = Regex(
+        "^(bd|pk|uk|us|usa|ca|canada|au|nz|pt|sg|np|lk|il|ir|iq)(?![a-z])",
+        RegexOption.IGNORE_CASE
+    )
+    private val NAME_CONTAIN_FOREIGN = Regex(
+        "(?<![a-z])(usa|uk|canada|australia|new zealand)(?![a-z])",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun groupIndiaOnly(text: String): String {
+        val out = StringBuilder("#EXTM3U\n")
+        var keep = false
+        var entry = StringBuilder()
+        for (ln in text.lines()) {
+            val t = ln.trim()
+            if (t.startsWith("#EXTINF")) {
+                val group = (Regex("group-title=\"([^\"]*)\"").find(t)?.groupValues?.get(1) ?: "").trim()
+                val name = t.substringAfterLast(',').trim()
+                keep = group in INDIA_GROUPS &&
+                    !NAME_START_FOREIGN.containsMatchIn(name) &&
+                    !NAME_CONTAIN_FOREIGN.containsMatchIn(name)
+                entry = StringBuilder(t)
+            } else if (t.startsWith("#")) {
+                if (keep) entry.append('\n').append(t)
+            } else if (t.isNotEmpty()) {
+                if (keep) { out.append(entry).append('\n').append(t).append('\n'); keep = false }
+            }
+        }
+        return out.toString()
+    }
+
     fun fetch(server: LServer): List<Channel> {
         val futures = server.sources.map { s ->
             fetchPool.submit(Callable<List<Channel>> {
@@ -137,8 +191,14 @@ object Channels {
                     val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
                     // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
                     if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
-                        // iptv-org = sirf India channels; sflex apne aap Indian hai (filter ki zarurat nahi)
-                        parseM3U(if (s.contains("iptv-org.github.io")) indiaOnly(text) else text)
+                        // India-only filters: iptv-org = tvg-id country, StarShare = group allow-list
+                        // (Artl/Vzy apne aap Indian hain — filter ki zarurat nahi)
+                        val filtered = when {
+                            s.contains("iptv-org.github.io") -> indiaOnly(text)
+                            s.contains("SFlex-StarShare") -> groupIndiaOnly(text)
+                            else -> text
+                        }
+                        parseM3U(filtered)
                     } else parse(text).mapNotNull { map(it) }
                 } catch (_: Throwable) { emptyList<Channel>() }
             })
