@@ -51,7 +51,7 @@ class LServer(val name: String, val sources: List<String>)
 /**
  * Live channel sources. 5 servers hain:
  *  - TV tile (server 0..3, chip-switch): JioStar, +PlusTV, InPlex+, JioTV+
- *  - IPTV tile (server 4, alag screen, switcher nahi): sflex 4 playlists + iptv-org 5 lists
+ *  - IPTV tile (server 4, alag screen, switcher nahi): sflex 4 playlists + iptv-org 12 India lists
  *
  * Sources asli apps se nikale gaye hain (APKs ke andar ke config URLs):
  *  - ZioSTAR APK: lemajekaat1.streamxlive.workers.dev (naya worker; purana lemajekaat 404 dead) + npoint
@@ -59,8 +59,9 @@ class LServer(val name: String, val sources: List<String>)
  *  - inPlex APK: npoint 6dd4e6633c5c07b76d47
  *  - JioTV+ Flutter APK (Google Drive): npoint config → rctv-data repo ka jiotv.json (864 ch, clearkey)
  *  - IPTV: sflex.fun ke 4 M3U (JioTv+, Airtel Digital har-2h-update, Vzy widevine, StarShare)
- *    + iptv-org theme lists + Stream vibe app ke 2 packs (India All Languages Mega Pack ~1013 ch,
- *    Hindi Live TV & Entertainment ~350 ch — language lists se merge, counts APK se verified)
+ *    + Stream vibe app ke 2 packs (India All Languages Mega Pack = countries/in + 11 language lists,
+ *    Hindi Live TV & Entertainment = hin). v2.37 se theme lists (sports/kids/animation/movies) hati —
+ *    1917 foreign channels; ab indiaOnly() filter har iptv-org list pe sirf .in (tvg-id) rakhta hai.
  * List merge + dedupe by name (best entry wins: HLS/MPD over bare, extras over bare URLs).
  */
 object Channels {
@@ -83,14 +84,9 @@ object Channels {
             "https://sflex.fun/Artl-Digital/playlist.php",
             "https://sflex.fun/SFlex-Vzy/playlist.php",
             "https://sflex.fun/SFlex-StarShare/playlist.php",
-            // iptv-org theme lists
-            "https://iptv-org.github.io/iptv/categories/sports.m3u",
-            "https://iptv-org.github.io/iptv/categories/kids.m3u",
-            "https://iptv-org.github.io/iptv/categories/animation.m3u",
-            "https://iptv-org.github.io/iptv/categories/movies.m3u",
-            // Stream vibe app ke 2 packs (v2.36):
-            // 1) India All Languages Mega Pack — countries/in + 11 Indian languages = ~1013 unique channels
-            // 2) Hindi Live TV & Entertainment — languages/hin (~350 ch, Mega ke andar bhi hai — ek hi fetch)
+            // Stream vibe app ke 2 packs (v2.36) — v2.37 se sirf India channels (tvg-id country filter):
+            // 1) India All Languages Mega Pack — countries/in + 11 Indian languages
+            // 2) Hindi Live TV & Entertainment — languages/hin (Mega ke andar bhi — ek hi fetch)
             "https://iptv-org.github.io/iptv/countries/in.m3u",
             "https://iptv-org.github.io/iptv/languages/hin.m3u",
             "https://iptv-org.github.io/iptv/languages/ben.m3u",
@@ -106,8 +102,30 @@ object Channels {
         )),
     )
 
-    // Sources parallel download hote hain (IPTV me ab 20 lists hain — serial me pehli load lambi hoti)
+    // Sources parallel download hote hain (IPTV me 16 lists hain — serial me pehli load lambi hoti)
     private val fetchPool = Executors.newFixedThreadPool(6)
+
+    // iptv-org lists me sirf India ke channels rakho (v2.37 — user request: dusri countries ke
+    // channels hatao). Country tvg-id ke andar chhupa hai: tvg-id="7News.pk@SD" -> "pk".
+    // Har entry me tvg-id hota hai (verify: 0 no-id), isliye bina-id wala bhi drop — nahi milte.
+    private fun indiaOnly(text: String): String {
+        val out = StringBuilder("#EXTM3U\n")
+        var keep = false
+        var entry = StringBuilder()
+        for (ln in text.lines()) {
+            val t = ln.trim()
+            if (t.startsWith("#EXTINF")) {
+                val id = Regex("tvg-id=\"([^\"]*)\"").find(t)?.groupValues?.get(1) ?: ""
+                keep = id.substringBefore('@').substringAfterLast('.', "").lowercase() == "in"
+                entry = StringBuilder(t)
+            } else if (t.startsWith("#")) {
+                if (keep) entry.append('\n').append(t)
+            } else if (t.isNotEmpty()) {
+                if (keep) { out.append(entry).append('\n').append(t).append('\n'); keep = false }
+            }
+        }
+        return out.toString()
+    }
 
     fun fetch(server: LServer): List<Channel> {
         val futures = server.sources.map { s ->
@@ -118,8 +136,10 @@ object Channels {
                     c.setRequestProperty("User-Agent", UA)
                     val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
                     // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
-                    if (text.contains("#EXTM3U") || text.contains("#EXTINF")) parseM3U(text)
-                    else parse(text).mapNotNull { map(it) }
+                    if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
+                        // iptv-org = sirf India channels; sflex apne aap Indian hai (filter ki zarurat nahi)
+                        parseM3U(if (s.contains("iptv-org.github.io")) indiaOnly(text) else text)
+                    } else parse(text).mapNotNull { map(it) }
                 } catch (_: Throwable) { emptyList<Channel>() }
             })
         }
