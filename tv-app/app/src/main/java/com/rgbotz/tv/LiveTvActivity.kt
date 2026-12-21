@@ -27,7 +27,9 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** One live channel, exactly the data the JioStar+ app feeds its player. */
 class Channel(
@@ -56,7 +58,9 @@ class LServer(val name: String, val sources: List<String>)
  *  - +PlusTV APK: npoint 9db02feba76eb297fc65
  *  - inPlex APK: npoint 6dd4e6633c5c07b76d47
  *  - JioTV+ Flutter APK (Google Drive): npoint config → rctv-data repo ka jiotv.json (864 ch, clearkey)
- *  - IPTV: sflex.fun ke 4 M3U (JioTv+, Airtel Digital har-2h-update, Vzy widevine, StarShare) + iptv-org
+ *  - IPTV: sflex.fun ke 4 M3U (JioTv+, Airtel Digital har-2h-update, Vzy widevine, StarShare)
+ *    + iptv-org theme lists + Stream vibe app ke 2 packs (India All Languages Mega Pack ~1013 ch,
+ *    Hindi Live TV & Entertainment ~350 ch — language lists se merge, counts APK se verified)
  * List merge + dedupe by name (best entry wins: HLS/MPD over bare, extras over bare URLs).
  */
 object Channels {
@@ -74,31 +78,53 @@ object Channels {
         LServer("InPlex+", listOf("https://api.npoint.io/6dd4e6633c5c07b76d47")),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
+            // sflex 4 playlists
             "https://sflex.fun/Sflex-Jio/ZioTvPlus.php",
             "https://sflex.fun/Artl-Digital/playlist.php",
             "https://sflex.fun/SFlex-Vzy/playlist.php",
             "https://sflex.fun/SFlex-StarShare/playlist.php",
+            // iptv-org theme lists
             "https://iptv-org.github.io/iptv/categories/sports.m3u",
             "https://iptv-org.github.io/iptv/categories/kids.m3u",
             "https://iptv-org.github.io/iptv/categories/animation.m3u",
             "https://iptv-org.github.io/iptv/categories/movies.m3u",
+            // Stream vibe app ke 2 packs (v2.36):
+            // 1) India All Languages Mega Pack — countries/in + 11 Indian languages = ~1013 unique channels
+            // 2) Hindi Live TV & Entertainment — languages/hin (~350 ch, Mega ke andar bhi hai — ek hi fetch)
             "https://iptv-org.github.io/iptv/countries/in.m3u",
+            "https://iptv-org.github.io/iptv/languages/hin.m3u",
+            "https://iptv-org.github.io/iptv/languages/ben.m3u",
+            "https://iptv-org.github.io/iptv/languages/guj.m3u",
+            "https://iptv-org.github.io/iptv/languages/kan.m3u",
+            "https://iptv-org.github.io/iptv/languages/mal.m3u",
+            "https://iptv-org.github.io/iptv/languages/mar.m3u",
+            "https://iptv-org.github.io/iptv/languages/nep.m3u",
+            "https://iptv-org.github.io/iptv/languages/pan.m3u",
+            "https://iptv-org.github.io/iptv/languages/tam.m3u",
+            "https://iptv-org.github.io/iptv/languages/tel.m3u",
+            "https://iptv-org.github.io/iptv/languages/urd.m3u",
         )),
     )
 
+    // Sources parallel download hote hain (IPTV me ab 20 lists hain — serial me pehli load lambi hoti)
+    private val fetchPool = Executors.newFixedThreadPool(6)
+
     fun fetch(server: LServer): List<Channel> {
-        val raw = ArrayList<Channel>()
-        for (s in server.sources) {
-            try {
-                val c = URL(s).openConnection() as HttpURLConnection
-                c.connectTimeout = 12_000; c.readTimeout = 12_000
-                c.setRequestProperty("User-Agent", UA)
-                val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
-                if (text.contains("#EXTM3U") || text.contains("#EXTINF")) raw.addAll(parseM3U(text))
-                else for (o in parse(text)) map(o)?.let { raw.add(it) }
-            } catch (_: Throwable) {}
+        val futures = server.sources.map { s ->
+            fetchPool.submit(Callable<List<Channel>> {
+                try {
+                    val c = URL(s).openConnection() as HttpURLConnection
+                    c.connectTimeout = 12_000; c.readTimeout = 12_000
+                    c.setRequestProperty("User-Agent", UA)
+                    val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                    // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
+                    if (text.contains("#EXTM3U") || text.contains("#EXTINF")) parseM3U(text)
+                    else parse(text).mapNotNull { map(it) }
+                } catch (_: Throwable) { emptyList<Channel>() }
+            })
         }
+        val raw = ArrayList<Channel>()
+        for (f in futures) try { raw.addAll(f.get(25, TimeUnit.SECONDS)) } catch (_: Throwable) {}
         val byName = LinkedHashMap<String, Channel>()
         for (ch in raw.sortedByDescending { score(it) }) byName.putIfAbsent(ch.name.lowercase().trim(), ch)
         return byName.values.toList()
