@@ -152,25 +152,31 @@ jobs:
         run: |
           V="${VNAME:-2.1}"; VC="${VCODE:-11}"
           APK="RC-TV-v${V}.apk"
+          # Retry helper — Telegram kabhi-kabhi connection reset deta hai (v2.36 build me ek baar hua tha);
+          # 4 koshish, backoff ke sath
+          post_doc () { # $1=chat_id $2=caption $3=outfile
+            local ok=0
+            for i in 1 2 3 4; do
+              C=$(curl -sS --max-time 600 -o "$3" -w "%{http_code}" \
+                -F "chat_id=$1" \
+                -F "document=@${APK}" \
+                -F "caption=$2" \
+                "https://api.telegram.org/bot${TG_TOKEN}/sendDocument") || C="000"
+              if jq -e '.ok == true' "$3" >/dev/null 2>&1; then ok=1; break; fi
+              echo "post attempt $i fail (http $C) — dobara try kar rahe hain…"; cat "$3" 2>/dev/null || true
+              sleep $((i * 10))
+            done
+            [ "$ok" = "1" ] || { echo "sab attempts fail — $3"; exit 1; }
+          }
           # 1) Storage channel me seedha post — update release, koi manual forward nahi
           echo "Post kar rahe hain: $APK -> storage channel $TG_CHANNEL_ID"
           CAP=$(printf 'TGTV-UPDATE %s %s\nRC TV v%s (versionCode %s) — naya update. App popup se install kar lo.' "$VC" "$V" "$V" "$VC")
-          C1=$(curl -sS --max-time 600 -o /tmp/tgch.json -w "%{http_code}" \
-            -F "chat_id=${TG_CHANNEL_ID}" \
-            -F "document=@${APK}" \
-            -F "caption=${CAP}" \
-            "https://api.telegram.org/bot${TG_TOKEN}/sendDocument")
-          jq -e '.ok == true' /tmp/tgch.json >/dev/null || { cat /tmp/tgch.json; echo "channel post FAIL (http $C1)"; exit 1; }
+          post_doc "${TG_CHANNEL_ID}" "${CAP}" /tmp/tgch.json
           MSGID=$(jq -r '.result.message_id' /tmp/tgch.json)
           echo "Channel me post ho gaya (message_id ${MSGID}) — update live, sab TV par popup aayega"
           # 2) Admin ko info + backup copy
           CAP2=$(printf 'RC TV v%s (versionCode %s) build ready.\nStorage channel me khud post ho gaya (message %s) — update release ho chuka hai.\nYe DM backup copy hai.' "$V" "$VC" "$MSGID")
-          C2=$(curl -sS --max-time 600 -o /tmp/tgadm.json -w "%{http_code}" \
-            -F "chat_id=${TG_ADMIN_ID}" \
-            -F "document=@${APK}" \
-            -F "caption=${CAP2}" \
-            "https://api.telegram.org/bot${TG_TOKEN}/sendDocument")
-          jq -e '.ok == true' /tmp/tgadm.json >/dev/null || { cat /tmp/tgadm.json; echo "admin DM FAIL (http $C2)"; exit 1; }
+          post_doc "${TG_ADMIN_ID}" "${CAP2}" /tmp/tgadm.json
           DMID=$(jq -r '.result.message_id' /tmp/tgadm.json)
           echo "Admin ko backup copy bhi chali gayi (message_id ${DMID})"
           echo "NEW_CH_MSG=${MSGID}" >> "$GITHUB_ENV"
