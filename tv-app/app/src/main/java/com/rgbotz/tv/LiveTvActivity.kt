@@ -64,6 +64,9 @@ class LServer(val name: String, val sources: List<String>)
  *    1917 foreign channels; ab indiaOnly() filter har iptv-org list pe sirf .in (tvg-id) rakhta hai.
  *    v2.38 se StarShare pe bhi groupIndiaOnly() — 15031 ch ke 162 groups me se sirf 39 India groups
  *    (INDIA|*, HINDI|*, regional langs, SPORTS|INDIA) + foreign name-prefix guard ("BD:", "UK:").
+ *    v2.39 me lag fix: filter regexes loop ke bahar precompile (pehle har EXTINF line pe naya
+ *    Pattern ban raha tha — StarShare ke 15k lines pe 15k compiles = IPTV load atakna), aur
+ *    StringBuilder churn hataya (ab sirf kept entries me string concat).
  * List merge + dedupe by name (best entry wins: HLS/MPD over bare, extras over bare URLs).
  */
 object Channels {
@@ -107,23 +110,27 @@ object Channels {
     // Sources parallel download hote hain (IPTV me 16 lists hain — serial me pehli load lambi hoti)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
+    // Regex sirf EK BAAR compile hote hain. v2.38 me ye loop ke andar ban rahe the — StarShare ke
+    // 15031 EXTINF lines pe 15031 Pattern compiles = IPTV load ka lag (v2.39 me fix).
+    private val RG_GROUP = Regex("group-title=\"([^\"]*)\"")
+    private val RG_TVGID = Regex("tvg-id=\"([^\"]*)\"")
+
     // iptv-org lists me sirf India ke channels rakho (v2.37 — user request: dusri countries ke
     // channels hatao). Country tvg-id ke andar chhupa hai: tvg-id="7News.pk@SD" -> "pk".
     // Har entry me tvg-id hota hai (verify: 0 no-id), isliye bina-id wala bhi drop — nahi milte.
     private fun indiaOnly(text: String): String {
         val out = StringBuilder("#EXTM3U\n")
-        var keep = false
-        var entry = StringBuilder()
+        var entry: String? = null          // null = abhi koi kept-entry open nahi
         for (ln in text.lines()) {
             val t = ln.trim()
             if (t.startsWith("#EXTINF")) {
-                val id = Regex("tvg-id=\"([^\"]*)\"").find(t)?.groupValues?.get(1) ?: ""
-                keep = id.substringBefore('@').substringAfterLast('.', "").lowercase() == "in"
-                entry = StringBuilder(t)
+                val id = RG_TVGID.find(t)?.groupValues?.get(1) ?: ""
+                entry = if (id.substringBefore('@').substringAfterLast('.', "").lowercase() == "in") t else null
             } else if (t.startsWith("#")) {
-                if (keep) entry.append('\n').append(t)
+                entry?.let { entry = "$it\n$t" }
             } else if (t.isNotEmpty()) {
-                if (keep) { out.append(entry).append('\n').append(t).append('\n'); keep = false }
+                entry?.let { out.append(it).append('\n').append(t).append('\n') }
+                entry = null
             }
         }
         return out.toString()
@@ -161,21 +168,23 @@ object Channels {
 
     private fun groupIndiaOnly(text: String): String {
         val out = StringBuilder("#EXTM3U\n")
-        var keep = false
-        var entry = StringBuilder()
+        var entry: String? = null          // null = abhi koi kept-entry open nahi
         for (ln in text.lines()) {
             val t = ln.trim()
             if (t.startsWith("#EXTINF")) {
-                val group = (Regex("group-title=\"([^\"]*)\"").find(t)?.groupValues?.get(1) ?: "").trim()
+                val group = (RG_GROUP.find(t)?.groupValues?.get(1) ?: "").trim()
+                // Naam ka foreign-guard sirf India-group entries pe chalta hai (short-circuit —
+                // 1377 naam pe, poori 15k list pe nahi)
                 val name = t.substringAfterLast(',').trim()
-                keep = group in INDIA_GROUPS &&
+                entry = if (group in INDIA_GROUPS &&
                     !NAME_START_FOREIGN.containsMatchIn(name) &&
                     !NAME_CONTAIN_FOREIGN.containsMatchIn(name)
-                entry = StringBuilder(t)
+                ) t else null
             } else if (t.startsWith("#")) {
-                if (keep) entry.append('\n').append(t)
+                entry?.let { entry = "$it\n$t" }
             } else if (t.isNotEmpty()) {
-                if (keep) { out.append(entry).append('\n').append(t).append('\n'); keep = false }
+                entry?.let { out.append(it).append('\n').append(t).append('\n') }
+                entry = null
             }
         }
         return out.toString()
@@ -274,8 +283,14 @@ object Channels {
 
     // ---------------- M3U (#EXTM3U) parsing — sflex + iptv-org ----------------
 
+    // attr() regexes key se cache — parseM3U har channel pe 3-4 baar bulata hai; pehle har call pe
+    // naya Pattern compile hota tha (IPTV load me ~12k compiles). Fetch pool ke 6 threads parallel
+    // parse karte hain, isliye ConcurrentHashMap.
+    private val ATTR_CACHE = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
     private fun attr(s: String, key: String): String =
-        Regex("$key=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(s)?.groupValues?.get(1)?.trim() ?: ""
+        ATTR_CACHE.getOrPut(key) { Regex("$key=\"([^\"]*)\"", RegexOption.IGNORE_CASE) }
+            .find(s)?.groupValues?.get(1)?.trim() ?: ""
 
     /** KODIPROP/EXTVLCOPT key → HTTP header name (canonical). Value ke quotes bhi utaar do
      *  (#KODIPROP:http-referrer="http://..." me quotes header ko bigaad dete). */
@@ -363,17 +378,24 @@ object Channels {
 
     private val CAT_FIELDS = listOf("group", "category", "cat", "channel_genre", "genre", "type", "language")
 
+    // Category regexes bhi ek baar compile (JSON sources ke channels pe guessCategory chalta hai)
+    private val CAT_SPORTS = Regex("\\b(SPORTS?|CRICKET|FOOTBALL|ESPN|STARZPLAY|TENNIS|HOCKEY|KABADDI|TEN\\s?SPORTS?)\\b", RegexOption.IGNORE_CASE)
+    private val CAT_NEWS = Regex("\\b(NEWS|AAJ TAK|NDTV|CNN|BBC|REPUBLIC|ABP|INDIA TV|TIMES NOW|NEWS18)\\b", RegexOption.IGNORE_CASE)
+    private val CAT_KIDS = Regex("\\b(KIDS?|CARTOON|DISNEY|POGO|NICK|NICKELODEON|CHUTTI|SONY YAY|KUSHI|KOCHU|CHINTU|BABYTV)\\b", RegexOption.IGNORE_CASE)
+    private val CAT_MOVIES = Regex("\\b(MOVIES?|CINEMA|MAX|HBO|PICTURES|PIX|MINIPLEX|STAR GOLD|GOLDMINES)\\b", RegexOption.IGNORE_CASE)
+    private val CAT_MUSIC = Regex("\\b(MUSIC|MTV|SANGEET|9XM|B4U)\\b", RegexOption.IGNORE_CASE)
+
     private fun guessCategory(o: JSONObject, name: String): String {
         for (f in CAT_FIELDS) {
             val v = o.optString(f).trim()
             if (v.isNotEmpty() && !v.equals("null", true)) return v
         }
         return when {
-            Regex("\\b(SPORTS?|CRICKET|FOOTBALL|ESPN|STARZPLAY|TENNIS|HOCKEY|KABADDI|TEN\\s?SPORTS?)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "Sports"
-            Regex("\\b(NEWS|AAJ TAK|NDTV|CNN|BBC|REPUBLIC|ABP|INDIA TV|TIMES NOW|NEWS18)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "News"
-            Regex("\\b(KIDS?|CARTOON|DISNEY|POGO|NICK|NICKELODEON|CHUTTI|SONY YAY|KUSHI|KOCHU|CHINTU|BABYTV)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "Kids"
-            Regex("\\b(MOVIES?|CINEMA|MAX|HBO|PICTURES|PIX|MINIPLEX|STAR GOLD|GOLDMINES)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "Movies"
-            Regex("\\b(MUSIC|MTV|SANGEET|9XM|B4U)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) -> "Music"
+            CAT_SPORTS.containsMatchIn(name) -> "Sports"
+            CAT_NEWS.containsMatchIn(name) -> "News"
+            CAT_KIDS.containsMatchIn(name) -> "Kids"
+            CAT_MOVIES.containsMatchIn(name) -> "Movies"
+            CAT_MUSIC.containsMatchIn(name) -> "Music"
             else -> "Entertainment"
         }
     }
