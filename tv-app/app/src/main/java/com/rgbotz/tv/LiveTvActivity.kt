@@ -62,11 +62,11 @@ class LServer(val name: String, val sources: List<String>)
  *    + Stream vibe app ke 2 packs (India All Languages Mega Pack = countries/in + 11 language lists,
  *    Hindi Live TV & Entertainment = hin). v2.37 se theme lists (sports/kids/animation/movies) hati —
  *    1917 foreign channels; ab indiaOnly() filter har iptv-org list pe sirf .in (tvg-id) rakhta hai.
- *    v2.38 se StarShare pe bhi groupIndiaOnly() — 15031 ch ke 162 groups me se sirf 39 India groups
- *    (INDIA|*, HINDI|*, regional langs, SPORTS|INDIA) + foreign name-prefix guard ("BD:", "UK:").
- *    v2.39 me lag fix: filter regexes loop ke bahar precompile (pehle har EXTINF line pe naya
- *    Pattern ban raha tha — StarShare ke 15k lines pe 15k compiles = IPTV load atakna), aur
- *    StringBuilder churn hataya (ab sirf kept entries me string concat).
+ *    v2.38/v2.39 me StarShare pe runtime groupIndiaOnly() tha (4.9MB download + 15k lines ka
+ *    filter har open pe — IPTV atakta tha). v2.40 se WO POORA REVERT: StarShare ab pre-filtered
+ *    static playlist (rctv-data/starshare-india.m3u, 420KB/1322 India ch) se aata hai — TV pe
+ *    na bada download, na filtering. India-only waise hi rahta hai (file generator: scripts/
+ *    gen_starshare_india.py, 39 India groups + foreign name guard).
  * List merge + dedupe by name (best entry wins: HLS/MPD over bare, extras over bare URLs).
  */
 object Channels {
@@ -88,7 +88,10 @@ object Channels {
             "https://sflex.fun/Sflex-Jio/ZioTvPlus.php",
             "https://sflex.fun/Artl-Digital/playlist.php",
             "https://sflex.fun/SFlex-Vzy/playlist.php",
-            "https://sflex.fun/SFlex-StarShare/playlist.php",
+            // StarShare v2.40 se PRE-FILTERED static playlist (rctv-data pe host) — 4.9MB/15k ch
+            // ka download+filter har baar nahi hota, seedha 420KB/1322 India channels. Yahi
+            // v2.38/v2.39 ke "IPTV atakna" ka asli revert hai (India-only bhi bana rahta hai).
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/starshare-india.m3u",
             // Stream vibe app ke 2 packs (v2.36) — v2.37 se sirf India channels (tvg-id country filter):
             // 1) India All Languages Mega Pack — countries/in + 11 Indian languages
             // 2) Hindi Live TV & Entertainment — languages/hin (Mega ke andar bhi — ek hi fetch)
@@ -110,9 +113,7 @@ object Channels {
     // Sources parallel download hote hain (IPTV me 16 lists hain — serial me pehli load lambi hoti)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
-    // Regex sirf EK BAAR compile hote hain. v2.38 me ye loop ke andar ban rahe the — StarShare ke
-    // 15031 EXTINF lines pe 15031 Pattern compiles = IPTV load ka lag (v2.39 me fix).
-    private val RG_GROUP = Regex("group-title=\"([^\"]*)\"")
+    // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
     private val RG_TVGID = Regex("tvg-id=\"([^\"]*)\"")
 
     // iptv-org lists me sirf India ke channels rakho (v2.37 — user request: dusri countries ke
@@ -126,60 +127,6 @@ object Channels {
             if (t.startsWith("#EXTINF")) {
                 val id = RG_TVGID.find(t)?.groupValues?.get(1) ?: ""
                 entry = if (id.substringBefore('@').substringAfterLast('.', "").lowercase() == "in") t else null
-            } else if (t.startsWith("#")) {
-                entry?.let { entry = "$it\n$t" }
-            } else if (t.isNotEmpty()) {
-                entry?.let { out.append(it).append('\n').append(t).append('\n') }
-                entry = null
-            }
-        }
-        return out.toString()
-    }
-
-    // StarShare (sflex) ka India group allow-list (v2.38 — "india ke alawa sab country hatao").
-    // 15031 channels / 162 groups me se sirf 39 India groups (INDIA|*, HINDI|*, regional langs,
-    // SPORTS | INDIA) — baaki USA/CANADA/AUSTRALIA/EUROPE/AFRICA/MIDDLE-EAST/PAKISTAN/foreign
-    // sports (ESPN+/TSN+/beIN/VICTORY+ bhi US hai) drop.
-    private val INDIA_GROUPS = setOf(
-        "ASSAMESE | TV", "BENGALI | MOVIES 24/7", "BENGALI | TV", "BIGG BOSS 24X7", "BHOJPURI | TV",
-        "GUJARATI | TV", "HINDI | AMAZON MOVIES 24/7", "HINDI | MOVIES & ACTORS 24/7",
-        "HINDI | MOVIES 24/7", "HINDI | NETFLIX MOVIES 24/7", "HINDI | SINGERS 24/7",
-        "HINDI | WEB SERIES 24/7", "INDIA | ACTIVE", "INDIA | DOCUMENTARY", "INDIA | ENGLISH MOVIES",
-        "INDIA | ENTERTAINMENT", "INDIA | HINDI MOVIES", "INDIA | KIDS", "INDIA | MUSIC",
-        "INDIA | NEWS", "INDIA | SD", "KANNADA | MOVIES 24/7", "KANNADA | TV",
-        "MALAYALAM | ENTERTAINMENT", "MALAYALAM | MOVIES", "MALAYALAM | NEWS", "MALAYALAM | SONGS",
-        "MARATHI | TV", "ODIA | TV", "PUNJABI | MOVIES 24/7", "PUNJABI | SINGERS 24/7",
-        "PUNJABI | TV", "SPORTS | INDIA", "TAMIL | ENTERTAINMENT", "TAMIL | MOVIES",
-        "TAMIL | NEWS", "TAMIL | TV", "TELUGU | MOVIES 24/7", "TELUGU | TV",
-    )
-
-    // Kept group ke andar bhi strays hote hain ("BD: BIGG BOSS BANGLA", "USA: NICK JR",
-    // "PB | PTC PUNJABI | UK", "GURUSIKH SABHA CANADA LIVE") — naam jisme foreign country-word
-    // shuru ya suffix me ho wo drop. Word-boundary lookarounds hain, isliye "DUKHNIVARAN",
-    // "MUKESH", "SUKHWINDER", "UTSAV PLUS" jaise substrings wale Indian naam safe rehte hain.
-    private val NAME_START_FOREIGN = Regex(
-        "^(bd|pk|uk|us|usa|ca|canada|au|nz|pt|sg|np|lk|il|ir|iq)(?![a-z])",
-        RegexOption.IGNORE_CASE
-    )
-    private val NAME_CONTAIN_FOREIGN = Regex(
-        "(?<![a-z])(usa|uk|canada|australia|new zealand)(?![a-z])",
-        RegexOption.IGNORE_CASE
-    )
-
-    private fun groupIndiaOnly(text: String): String {
-        val out = StringBuilder("#EXTM3U\n")
-        var entry: String? = null          // null = abhi koi kept-entry open nahi
-        for (ln in text.lines()) {
-            val t = ln.trim()
-            if (t.startsWith("#EXTINF")) {
-                val group = (RG_GROUP.find(t)?.groupValues?.get(1) ?: "").trim()
-                // Naam ka foreign-guard sirf India-group entries pe chalta hai (short-circuit —
-                // 1377 naam pe, poori 15k list pe nahi)
-                val name = t.substringAfterLast(',').trim()
-                entry = if (group in INDIA_GROUPS &&
-                    !NAME_START_FOREIGN.containsMatchIn(name) &&
-                    !NAME_CONTAIN_FOREIGN.containsMatchIn(name)
-                ) t else null
             } else if (t.startsWith("#")) {
                 entry?.let { entry = "$it\n$t" }
             } else if (t.isNotEmpty()) {
@@ -204,7 +151,6 @@ object Channels {
                         // (Artl/Vzy apne aap Indian hain — filter ki zarurat nahi)
                         val filtered = when {
                             s.contains("iptv-org.github.io") -> indiaOnly(text)
-                            s.contains("SFlex-StarShare") -> groupIndiaOnly(text)
                             else -> text
                         }
                         parseM3U(filtered)
