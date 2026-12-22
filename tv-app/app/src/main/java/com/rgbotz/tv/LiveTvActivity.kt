@@ -55,9 +55,13 @@ class LServer(val name: String, val sources: List<String>)
  *
  * Sources asli apps se nikale gaye hain (APKs ke andar ke config URLs):
  *  - ZioSTAR APK: lemajekaat1.streamxlive.workers.dev (naya worker; purana lemajekaat 404 dead) + npoint
- *  - +PlusTV APK: npoint 9db02feba76eb297fc65
- *  - inPlex APK: npoint 6dd4e6633c5c07b76d47
- *  - JioTV+ Flutter APK (Google Drive): npoint config → rctv-data repo ka jiotv.json (864 ch, clearkey)
+ *  - +PlusTV APK: npoint 9db02feba76eb297fc65 — v2.42 me HATA (Akamai token-auth se tokenless
+ *    .mpd dead; uska clearkey data jiotv-keys.json me merge ho chuka hai)
+ *  - inPlex APK: npoint 6dd4e6633c5c07b76d47 — v2.42 me HATA (npoint khud 404)
+ *  - JioTV+ Flutter APK (Google Drive, npoint config): rctv-data repo ka jiotv.json — v2.41/JioTV
+ *    fix ke baad 1001 ch, sflex redirector URLs (fresh __hdnea__ token har play pe) + 540 inline
+ *    clearkey. Akamai token-auth aane se bare tokenless .mpd dead ho gaye the, isi se channels
+ *    nahi chal rahe the.
  *  - IPTV: sflex.fun ke 4 M3U (JioTv+, Airtel Digital har-2h-update, Vzy widevine, StarShare)
  *    + Stream vibe app ke 2 packs (India All Languages Mega Pack = countries/in + 11 language lists,
  *    Hindi Live TV & Entertainment = hin). v2.37 se theme lists (sports/kids/animation/movies) hati —
@@ -71,8 +75,8 @@ class LServer(val name: String, val sources: List<String>)
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    const val IPTV_SERVER = 4          // SERVERS index — IPTV tile isi ko seedha kholta hai
-    const val TV_SERVER_LAST = 3       // TV section ka last index (0..3); IPTV alag section hai
+    const val IPTV_SERVER = 2          // SERVERS index — IPTV tile isi ko seedha kholta hai
+    const val TV_SERVER_LAST = 1       // TV section ka last index (0..1); IPTV alag section hai
     private const val CACHE_V = 2      // cache schema — badne par purane (dead-URL) caches skip
 
     val SERVERS = listOf(
@@ -80,8 +84,10 @@ object Channels {
             "https://lemajekaat1.streamxlive.workers.dev/",
             "https://api.npoint.io/5122554ee81206923fa7",
         )),
-        LServer("+PlusTV", listOf("https://api.npoint.io/9db02feba76eb297fc65")),
-        LServer("InPlex+", listOf("https://api.npoint.io/6dd4e6633c5c07b76d47")),
+        // v2.42 me +PlusTV aur InPlex+ servers HATA diye — dono dead: +PlusTV npoint (942 ch)
+        // JioTV ke naye Akamai token-auth (__hdnea__, 6h) ke baad ke tokenless .mpd URLs pe
+        // atka hai (sflex redirector hi fresh token deta hai), aur InPlex+ ka npoint khud 404.
+        // Unka kaam ab fixed JioTV+ (jiotv.json) + IPTV (jiotvplus-india.m3u) karte hain.
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
             // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
@@ -414,7 +420,7 @@ object LiveLogo {
 /**
  * "TV" tile screen (server 0..3) aur "IPTV" tile screen (server 4) — ek hi activity.
  * TV screen me server chips hain; IPTV screen me switcher nahi (v2.33 design).
- * IPTV tile Intent me "server"=4 bhejta hai — prefs.tvServer (0..3) untouched rehta hai.
+ * IPTV tile Intent me Channels.IPTV_SERVER bhejta hai — prefs.tvServer untouched rehta hai.
  */
 class LiveTvActivity : BaseActivity() {
     companion object { const val FAV_CAT = "★ Favourites" }
@@ -454,7 +460,7 @@ class LiveTvActivity : BaseActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) { applyFilter() }
         })
-        // IPTV tile "server"=4 bhejta hai; TV tile prefs (0..3) use karta hai
+        // IPTV tile Channels.IPTV_SERVER bhejta hai; TV tile prefs (0..TV_SERVER_LAST) use karta hai
         cur = if (intent.hasExtra("server")) intent.getIntExtra("server", 0).coerceIn(0, Channels.SERVERS.lastIndex)
               else App.inst.prefs.tvServer.coerceIn(0, Channels.TV_SERVER_LAST)
         val cached = Channels.loadCache(this, cur)
