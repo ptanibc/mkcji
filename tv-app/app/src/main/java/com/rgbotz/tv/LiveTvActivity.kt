@@ -93,6 +93,12 @@ object Channels {
     // channels. Tokenless .mpd agar India me chalta hai to backup pe chalega, warna fresh/cross
     // retry pe JioTV+/IPTV (sflex redirector) pakad lega.
     private const val JIO_FALLBACK_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json"
+    // v2.44 — PlusTV/InPlex APKs (Dec 22) ke do naye sources: geolive worker (25 ch, fresh
+    // __hdnea__ Akamai tokens har 6h rotate — "Dynamic DRM & cookie rotation") + naya npoint
+    // mirror (3564a6de = 9db02f ka cleaned copy, 28 dead URLs nulled). Worker entries
+    // cookie-backed hain — map() ka cookie→headers + keyId/key→license pehle se handled.
+    private const val GEO_LIVE_URL = "https://geolive.streamxlive.workers.dev/"
+    private const val JIO_NPOINT_NEW = "https://api.npoint.io/3564a6de494bfc2d5d00"
     private const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio CDN ka known-good UA
     private val jioKeysLock = Any()
     private var jioKeys: JSONObject? = null   // {channel_id|norm-naam: {license, name}}
@@ -102,11 +108,11 @@ object Channels {
             "https://lemajekaat1.streamxlive.workers.dev/",
             "https://api.npoint.io/5122554ee81206923fa7",
         )),
-        // +PlusTV ab LIVE hai (reference JioTV+ Flutter APK ka Live TV flow, v2.42/v2.43):
-        // har session pe Jio ka getMobileChannelList (v3.0→v3.1) fresh tokened URLs deta hai,
-        // npoint snapshot (plustv-npoint.json) backup URLs + apne extra channels deta hai.
-        // InPlex+ (npoint khud 404) hata diya.
-        LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, JIO_FALLBACK_URL)),
+        // +PlusTV LIVE (v2.42→v2.44): Jio getMobileChannelList (v3.0→v3.1) har session FRESH
+        // tokened URLs deta hai; PlusTV/InPlex APKs ke naye sources (v2.44) — geolive worker
+        // (25 ch, cookie/token-backed, har 6h rotate) + npoint 3564a6de mirror + purana static
+        // snapshot — backup URLs aur extra channels ke liye.
+        LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW, JIO_FALLBACK_URL)),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
             // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
@@ -202,9 +208,10 @@ object Channels {
         return raw
     }
 
-    /** v2.43 — +PlusTV live (reference JioTV+ app ka flow): getMobileChannelList se har session
-     *  FRESH tokened stream URLs; npoint snapshot se API entries ko backup URLs + npoint-only
-     *  channels. API url fail → backup (npoint) → fresh retry → cross-server — sab covered. */
+    /** v2.44 — +PlusTV live: getMobileChannelList se har session FRESH tokened URLs; worker
+     *  (cookie-backed) + npoint mirror/snapshot se API entries ko cookie+backup+license aur
+     *  apne extra channels. API url fail → backup (worker token/npoint) → fresh retry →
+     *  cross-server — sab covered. */
     private fun fetchJioLive(server: LServer): List<Channel> {
         val urls = server.sources
         val futures = urls.map { s ->
@@ -216,6 +223,9 @@ object Channels {
         for ((i, f) in futures.withIndex()) {
             try { val t = f.get(25, TimeUnit.SECONDS); if (t.isNotEmpty()) texts.add(urls[i] to t) } catch (_: Throwable) {}
         }
+        // v2.44 — worker (cookie-backed) entries pehle process: byId/byName index me worker jeete,
+        // npoint mirror/snapshot sirf gaps bharte hain
+        texts.sortByDescending { it.first.contains("streamxlive.workers.dev") }
         val api = ArrayList<Channel>()
         val fb = ArrayList<Channel>()
         for ((s, t) in texts) {
@@ -236,9 +246,13 @@ object Channels {
             if (a.backup.isEmpty()) {
                 val f = byId[a.id] ?: byName[normName(a.name)]
                 if (f != null && f.url.isNotEmpty()) {
-                    // API entry jeetegi (score 5: backup bonus), par backup = npoint ka tokenless url
+                    // API entry jeetegi (dedupe me pehle), par worker/npoint ka cookie + backup
+                    // + license (API me na ho to) sab inject — dono sources ka best ek entry me
                     out.add(Channel(a.id, a.name, if (a.logo.isEmpty()) f.logo else a.logo,
-                        a.category, a.url, f.url, a.headers, a.license, a.licenseHeaders, a.mime))
+                        a.category, a.url, f.url,
+                        if (f.headers.isNotEmpty()) f.headers else a.headers,
+                        if (a.license.isNotEmpty()) a.license else f.license,
+                        a.licenseHeaders, a.mime))
                     continue
                 }
             }
