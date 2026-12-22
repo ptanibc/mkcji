@@ -84,13 +84,14 @@ object Channels {
         LServer("InPlex+", listOf("https://api.npoint.io/6dd4e6633c5c07b76d47")),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
-            // sflex 4 playlists
-            "https://sflex.fun/Sflex-Jio/ZioTvPlus.php",
-            "https://sflex.fun/Artl-Digital/playlist.php",
-            "https://sflex.fun/SFlex-Vzy/playlist.php",
-            // StarShare v2.40 se PRE-FILTERED static playlist (rctv-data pe host) — 4.9MB/15k ch
-            // ka download+filter har baar nahi hota, seedha 420KB/1322 India channels. Yahi
-            // v2.38/v2.39 ke "IPTV atakna" ka asli revert hai (India-only bhi bana rahta hai).
+            // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
+            // Actions har 6h auto-refresh karta hai): ~925KB total vs ~5.4MB live sflex — IPTV
+            // load aur fast, aur sflex ka naya UA-gate bhi bypass (ZioTvPlus generic UA ko
+            // google.com pe 302 karta tha — JioTv+ isliye toota hua tha).
+            // India-only: jiotvplus 1000 / airtel 163 / vzy 129 / starshare 1322 channels, 0 foreign.
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotvplus-india.m3u",
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/airtel-india.m3u",
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/vzy-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/starshare-india.m3u",
             // Stream vibe app ke 2 packs (v2.36) — v2.37 se sirf India channels (tvg-id country filter):
             // 1) India All Languages Mega Pack — countries/in + 11 Indian languages
