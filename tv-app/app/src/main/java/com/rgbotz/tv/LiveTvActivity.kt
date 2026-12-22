@@ -55,8 +55,8 @@ class LServer(val name: String, val sources: List<String>)
  *
  * Sources asli apps se nikale gaye hain (APKs ke andar ke config URLs):
  *  - ZioSTAR APK: lemajekaat1.streamxlive.workers.dev (naya worker; purana lemajekaat 404 dead) + npoint
- *  - +PlusTV APK: npoint 9db02feba76eb297fc65 — v2.42 me HATA (Akamai token-auth se tokenless
- *    .mpd dead; uska clearkey data jiotv-keys.json me merge ho chuka hai)
+ *  - +PlusTV APK: npoint 9db02feba76eb297fc65 — v2.42 se LIVE (npoint dead tha; ab Jio ka
+ *    getMobileChannelList har session fresh tokened URLs deta hai, keys jiotv-keys-byid se)
  *  - inPlex APK: npoint 6dd4e6633c5c07b76d47 — v2.42 me HATA (npoint khud 404)
  *  - JioTV+ Flutter APK (Google Drive, npoint config): rctv-data repo ka jiotv.json — v2.41/JioTV
  *    fix ke baad 1001 ch, sflex redirector URLs (fresh __hdnea__ token har play pe) + 540 inline
@@ -75,19 +75,33 @@ class LServer(val name: String, val sources: List<String>)
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    const val IPTV_SERVER = 2          // SERVERS index — IPTV tile isi ko seedha kholta hai
-    const val TV_SERVER_LAST = 1       // TV section ka last index (0..1); IPTV alag section hai
+    const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
+    const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
     private const val CACHE_V = 2      // cache schema — badne par purane (dead-URL) caches skip
+
+    // v2.42 — JioTV LIVE channel list (reference JioTV+ Flutter app ka exact flow): har session
+    // pe getMobileChannelList se fresh stream URLs aate hain (Jio ke naye Akamai token-auth
+    // __hdnea__ ke saath — tokenless static .mpd isi se dead hue the). Clearkeys npoint-derived
+    // jiotv-keys-byid.json (channel_id + name match) se. v3.0 fail ho to v3.1.
+    private const val JIO_LIST_V30 =
+        "https://jiotv.data.cdn.jio.com/apis/v3.0/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F"
+    private const val JIO_LIST_V31 =
+        "https://jiotv.data.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F"
+    private const val JIO_KEYS_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv-keys-byid.json"
+    private const val JIO_CATCHUP = "https://jiotv.catchup.cdn.jio.com"
+    private val jioKeysLock = Any()
+    private var jioKeys: JSONObject? = null   // {channel_id|norm-naam: {license, name}}
 
     val SERVERS = listOf(
         LServer("JioStar", listOf(
             "https://lemajekaat1.streamxlive.workers.dev/",
             "https://api.npoint.io/5122554ee81206923fa7",
         )),
-        // v2.42 me +PlusTV aur InPlex+ servers HATA diye — dono dead: +PlusTV npoint (942 ch)
-        // JioTV ke naye Akamai token-auth (__hdnea__, 6h) ke baad ke tokenless .mpd URLs pe
-        // atka hai (sflex redirector hi fresh token deta hai), aur InPlex+ ka npoint khud 404.
-        // Unka kaam ab fixed JioTV+ (jiotv.json) + IPTV (jiotvplus-india.m3u) karte hain.
+        // +PlusTV ab LIVE hai (reference JioTV+ Flutter APK ka Live TV flow, v2.42): purana
+        // npoint 9db02f (942 ch) Jio ke Akamai token-auth ke baad dead tha (tokenless .mpd).
+        // Ab har session pe Jio ka getMobileChannelList fresh tokened URLs deta hai —
+        // InPlex+ (npoint khud 404) hata diya.
+        LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31)),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
             // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
@@ -180,18 +194,43 @@ object Channels {
                 List(a.length()) { a.optJSONObject(it) }.filterNotNull()
             } else {
                 val o = JSONObject(t)
-                val arr = o.optJSONArray("channels") ?: o.optJSONArray("data") ?: return emptyList()
+                // Jio getMobileChannelList: {"code":..,"message":..,"result":[...]} — result
+                // object ho ({"result":{"<key>":[...]}}) to usme bhi pehla array-of-objects
+                // dhoondo; warna object me kahin bhi pehla array-of-objects (generic fallback).
+                val arr = o.optJSONArray("channels") ?: o.optJSONArray("data") ?: o.optJSONArray("result")
+                    ?: jioArray(o) ?: return emptyList()
                 List(arr.length()) { arr.optJSONObject(it) }.filterNotNull()
             }
         } catch (_: Throwable) { emptyList() }
     }
 
+    /** JSONObject me kahin bhi pehla non-empty array-of-objects (Jio result-object wrap ke liye). */
+    private fun jioArray(o: JSONObject): JSONArray? {
+        val r = o.optJSONObject("result")
+        if (r != null) for (k in r.keys()) r.optJSONArray(k)?.let { if (it.optJSONObject(0) != null) return it }
+        for (k in o.keys()) o.optJSONArray(k)?.let { if (it.optJSONObject(0) != null) return it }
+        return null
+    }
+
     private fun map(o: JSONObject): Channel? {
         val name = o.optString("name").ifEmpty { o.optString("channel_name") }.trim()
         if (name.isEmpty() || name.equals("null", true)) return null
-        var raw = listOf("mpd_url", "m3u8_url", "url", "channel_url", "link", "stream_url")
+        var raw = listOf("mpd_url", "m3u8_url", "url", "channel_url", "link", "stream_url",
+                "play_url", "channelUrl", "streamUrl", "playUrl", "m3u8Url", "mpdUrl")
             .firstOrNull { f -> o.optString(f).let { v -> v.isNotEmpty() && v != "null" } }?.let { o.getString(it) } ?: ""
+        if (raw.isEmpty()) {
+            // Jio live API ka stream field naam badal sakta hai — koi bhi *url* key chalegi
+            // (logo/img/thumbnail/backup URLs chhod kar)
+            raw = o.keys().asSequence()
+                .filter { it.contains("url", true) &&
+                    !it.contains("logo", true) && !it.contains("img", true) &&
+                    !it.contains("image", true) && !it.contains("thumb", true) && !it.contains("backup", true) }
+                .firstOrNull { o.optString(it).startsWith("http") || o.optString(it).startsWith("/") }
+                ?.let { o.getString(it) } ?: ""
+        }
         if (raw.isEmpty()) return null
+        // Jio relative catchup path ("/bpk-tv/...") — reference app jaisa catchup base lagao
+        if (raw.startsWith("/")) raw = JIO_CATCHUP + raw
         val headers = HashMap<String, String>()
         if (raw.contains('|')) { // pipe style: url|Cookie=...|User-Agent=...
             val parts = raw.split('|')
@@ -210,8 +249,33 @@ object Channels {
         val logo = o.optString("logo").takeIf { it.isNotEmpty() && it != "null" }
             ?: o.optString("channel_logo").takeIf { it.isNotEmpty() && it != "null" } ?: ""
         val backup = o.optString("url_backup").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-        return Channel(o.optString("id"), name, logo, guessCategory(o, name), raw, backup, headers,
-            buildLicense(o), emptyMap(), guessMime(raw))
+        val mime = guessMime(raw)
+        // Jio live API items license nahi laate — CENC (.mpd) ke liye clearkey jiotv-keys-byid
+        // se (channel_id pehle, phir naam). HLS (.m3u8) pe clearkey galat hota — nahi lagta.
+        var license = buildLicense(o)
+        if (license.isEmpty() && mime == "mpd") license = jioKeyFor(o.optString("channel_id"), name)
+        return Channel(o.optString("id").ifEmpty { o.optString("channel_id") }, name, logo,
+            guessCategory(o, name), raw, backup, headers, license, emptyMap(), mime)
+    }
+
+    /** JioTV clearkey lookup (v2.42): jiotv-keys-byid.json — keys = channel_id + normalized naam.
+     *  Ek hi baar lazy fetch, phir memory (har channel pe network nahi). */
+    private fun jioKeyFor(id: String, name: String): String {
+        val k = synchronized(jioKeysLock) {
+            if (jioKeys == null) {
+                jioKeys = try {
+                    val c = URL(JIO_KEYS_URL).openConnection() as HttpURLConnection
+                    c.connectTimeout = 8_000; c.readTimeout = 8_000
+                    c.setRequestProperty("User-Agent", UA)
+                    JSONObject(c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
+                } catch (_: Throwable) { JSONObject() }
+            }
+            jioKeys ?: JSONObject()
+        }
+        if (id.isNotEmpty() && id != "null") k.optJSONObject(id)?.let { return it.optString("license") }
+        val n = name.lowercase().trim().replace(Regex("[^a-z0-9]"), "")
+        if (n.isNotEmpty()) k.optJSONObject(n)?.let { return it.optString("license") }
+        return ""
     }
 
     private fun buildLicense(o: JSONObject): String {
