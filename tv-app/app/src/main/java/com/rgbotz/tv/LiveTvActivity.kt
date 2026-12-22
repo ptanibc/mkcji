@@ -89,6 +89,11 @@ object Channels {
         "https://jiotv.data.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F"
     private const val JIO_KEYS_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv-keys-byid.json"
     private const val JIO_CATCHUP = "https://jiotv.catchup.cdn.jio.com"
+    // npoint 9db02f ka static snapshot (rctv-data) — API entries ke BACKUP URLs + npoint-only
+    // channels. Tokenless .mpd agar India me chalta hai to backup pe chalega, warna fresh/cross
+    // retry pe JioTV+/IPTV (sflex redirector) pakad lega.
+    private const val JIO_FALLBACK_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json"
+    private const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio CDN ka known-good UA
     private val jioKeysLock = Any()
     private var jioKeys: JSONObject? = null   // {channel_id|norm-naam: {license, name}}
 
@@ -97,11 +102,11 @@ object Channels {
             "https://lemajekaat1.streamxlive.workers.dev/",
             "https://api.npoint.io/5122554ee81206923fa7",
         )),
-        // +PlusTV ab LIVE hai (reference JioTV+ Flutter APK ka Live TV flow, v2.42): purana
-        // npoint 9db02f (942 ch) Jio ke Akamai token-auth ke baad dead tha (tokenless .mpd).
-        // Ab har session pe Jio ka getMobileChannelList fresh tokened URLs deta hai —
+        // +PlusTV ab LIVE hai (reference JioTV+ Flutter APK ka Live TV flow, v2.42/v2.43):
+        // har session pe Jio ka getMobileChannelList (v3.0→v3.1) fresh tokened URLs deta hai,
+        // npoint snapshot (plustv-npoint.json) backup URLs + apne extra channels deta hai.
         // InPlex+ (npoint khud 404) hata diya.
-        LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31)),
+        LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, JIO_FALLBACK_URL)),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
             // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
@@ -159,13 +164,26 @@ object Channels {
     }
 
     fun fetch(server: LServer): List<Channel> {
+        val raw = if (server.sources.any { it.contains("getMobileChannelList") }) fetchJioLive(server)
+                  else fetchStatic(server)
+        val byName = LinkedHashMap<String, Channel>()
+        for (ch in raw.sortedByDescending { score(it) }) byName.putIfAbsent(ch.name.lowercase().trim(), ch)
+        return byName.values.toList()
+    }
+
+    private fun getText(url: String, ua: String, timeoutMs: Int = 12_000): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+        c.setRequestProperty("User-Agent", ua)
+        return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    /** Purane servers: har source apna future (M3U/JSON fetch() khud pehchan leta hai). */
+    private fun fetchStatic(server: LServer): List<Channel> {
         val futures = server.sources.map { s ->
             fetchPool.submit(Callable<List<Channel>> {
                 try {
-                    val c = URL(s).openConnection() as HttpURLConnection
-                    c.connectTimeout = 12_000; c.readTimeout = 12_000
-                    c.setRequestProperty("User-Agent", UA)
-                    val text = c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                    val text = getText(s, UA)
                     // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
                     if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
                         // India-only filters: iptv-org = tvg-id country, StarShare = group allow-list
@@ -181,9 +199,54 @@ object Channels {
         }
         val raw = ArrayList<Channel>()
         for (f in futures) try { raw.addAll(f.get(25, TimeUnit.SECONDS)) } catch (_: Throwable) {}
-        val byName = LinkedHashMap<String, Channel>()
-        for (ch in raw.sortedByDescending { score(it) }) byName.putIfAbsent(ch.name.lowercase().trim(), ch)
-        return byName.values.toList()
+        return raw
+    }
+
+    /** v2.43 — +PlusTV live (reference JioTV+ app ka flow): getMobileChannelList se har session
+     *  FRESH tokened stream URLs; npoint snapshot se API entries ko backup URLs + npoint-only
+     *  channels. API url fail → backup (npoint) → fresh retry → cross-server — sab covered. */
+    private fun fetchJioLive(server: LServer): List<Channel> {
+        val urls = server.sources
+        val futures = urls.map { s ->
+            fetchPool.submit(Callable<String> {
+                try { getText(s, if (s.contains("data.cdn.jio.com")) JIO_UA else UA) } catch (_: Throwable) { "" }
+            })
+        }
+        val texts = ArrayList<Pair<String, String>>()
+        for ((i, f) in futures.withIndex()) {
+            try { val t = f.get(25, TimeUnit.SECONDS); if (t.isNotEmpty()) texts.add(urls[i] to t) } catch (_: Throwable) {}
+        }
+        val api = ArrayList<Channel>()
+        val fb = ArrayList<Channel>()
+        for ((s, t) in texts) {
+            if (t.contains("#EXTM3U") || t.contains("#EXTINF")) continue
+            if (s.contains("getMobileChannelList")) api.addAll(parse(t).mapNotNull { map(it) })
+            else fb.addAll(parse(t).mapNotNull { map(it) })
+        }
+        // fallback index: channel_id + naam dono pe
+        val byId = HashMap<String, Channel>(); val byName = HashMap<String, Channel>()
+        for (f in fb) {
+            if (f.id.isNotEmpty()) byId.putIfAbsent(f.id, f)
+            byName.putIfAbsent(normName(f.name), f)
+        }
+        val out = ArrayList<Channel>(api.size + 64)
+        val seen = HashSet<String>()
+        for (a in api) {
+            seen.add(normName(a.name)); if (a.id.isNotEmpty()) seen.add(a.id)
+            if (a.backup.isEmpty()) {
+                val f = byId[a.id] ?: byName[normName(a.name)]
+                if (f != null && f.url.isNotEmpty()) {
+                    // API entry jeetegi (score 5: backup bonus), par backup = npoint ka tokenless url
+                    out.add(Channel(a.id, a.name, if (a.logo.isEmpty()) f.logo else a.logo,
+                        a.category, a.url, f.url, a.headers, a.license, a.licenseHeaders, a.mime))
+                    continue
+                }
+            }
+            out.add(a)
+        }
+        // npoint-only channels (API me nahi mile) standalone — score 4, API ke baad hi jeetenge
+        for (f in fb) if (normName(f.name) !in seen && f.id !in seen) out.add(f)
+        return out
     }
 
     private fun parse(text: String): List<JSONObject> {
@@ -273,10 +336,12 @@ object Channels {
             jioKeys ?: JSONObject()
         }
         if (id.isNotEmpty() && id != "null") k.optJSONObject(id)?.let { return it.optString("license") }
-        val n = name.lowercase().trim().replace(Regex("[^a-z0-9]"), "")
+        val n = normName(name)
         if (n.isNotEmpty()) k.optJSONObject(n)?.let { return it.optString("license") }
         return ""
     }
+
+    private fun normName(s: String): String = s.lowercase().trim().replace(Regex("[^a-z0-9]"), "")
 
     private fun buildLicense(o: JSONObject): String {
         val allKeys = o.optString("all_keys").ifEmpty { o.optString("allKeys").ifEmpty { o.optString("allkeys") } }
