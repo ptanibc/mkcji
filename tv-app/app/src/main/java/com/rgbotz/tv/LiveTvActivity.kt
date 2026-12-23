@@ -139,6 +139,12 @@ object Channels {
             "https://iptv-org.github.io/iptv/languages/tam.m3u",
             "https://iptv-org.github.io/iptv/languages/tel.m3u",
             "https://iptv-org.github.io/iptv/languages/urd.m3u",
+            // v2.45 — HD-STREAM APK ka curated Jio set (rctv-data pe host): 1141 tokenless
+            // .mpd (mblive 429 / pllive 686 / nw18 26) + 1139 inline clearkeys. APK ke baaki
+            // sources dead the (tokens Nov-expired, allinonereborn proxy 404, sony/slivi 403)
+            // — sirf *.jio.com filtered. END pe rakha hai: same naam ke existing (working)
+            // entries score-ties jeetein.
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/hdstream-jio.json",
         )),
     )
 
@@ -365,6 +371,12 @@ object Channels {
         val kid = o.optString("keyId").ifEmpty { o.optString("kid").ifEmpty { o.optString("key_id") } }
         val key = o.optString("key").ifEmpty { o.optString("KID").ifEmpty { o.optString("drm_key") } }
         if (kid.isNotEmpty() && key.isNotEmpty() && kid != "null" && key != "null") return "$kid:$key"
+        // v2.45 — HD-STREAM schema: drm nested object {"type":"clearkey","keyId":..,"key":..}
+        o.optJSONObject("drm")?.let { d ->
+            val dkid = d.optString("keyId").ifEmpty { d.optString("kid") }
+            val dkey = d.optString("key")
+            if (dkid.isNotEmpty() && dkey.isNotEmpty() && dkid != "null" && dkey != "null") return "$dkid:$dkey"
+        }
         // rctv-data jiotv.json schema: license = "kid:key" ya comma-joined pairs (make_jiotv_json.py ka output)
         val lic = o.optString("license")
         if (lic.isNotEmpty() && lic != "null" && lic.contains(':')) return lic
