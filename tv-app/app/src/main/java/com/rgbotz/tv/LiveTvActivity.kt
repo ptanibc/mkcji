@@ -115,31 +115,30 @@ object Channels {
         LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW, JIO_FALLBACK_URL)),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
+            // v2.47 — JioTV LIVE API (v3.0/v3.1) + worker/npoint extras IPTV me bhi PEHLE:
+            // har session FRESH __hdnea__ tokened URLs (+PlusTV jaisa — user-verified working).
+            // Cookie-backed entries score jeet ke same-naam sflex entries replace karte hain,
+            // to IPTV ka Jio bulk ab guaranteed-fresh hai.
+            JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW,
             // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
-            // Actions har 6h auto-refresh karta hai): ~925KB total vs ~5.4MB live sflex — IPTV
-            // load aur fast, aur sflex ka naya UA-gate bhi bypass (ZioTvPlus generic UA ko
-            // google.com pe 302 karta tha — JioTv+ isliye toota hua tha).
+            // Actions har 6h auto-refresh karta hai): non-Jio (Airtel/Vzy/StarShare) + sflex-only
+            // Jio names. Jio-name dupes live-API se haarte hain (score kam).
             // India-only: jiotvplus 1000 / airtel 163 / vzy 129 / starshare 1322 channels, 0 foreign.
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotvplus-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/airtel-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/vzy-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/starshare-india.m3u",
-            // v2.46 — iptv-org ke 13 lists (countries/in + 12 languages) ki jagah EK hosted
-            // tested snapshot (rctv-data): 791 India channels — HK liveness test (2026-12-23)
-            // se 37 evidence-dead (404/html/net-response) removed + 705 naam-dupes merged.
-            // 13 fetch ki jagah 1 — IPTV load bhi tez. (indiaOnly filter ki zarurat nahi —
-            // file already India-only hai.)
+            // v2.46 — iptv-org ke 13 lists ka merged tested snapshot (rctv-data): 791 India
+            // channels — HK liveness test (2026-12-23) se evidence-dead removed + dupes merged.
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/iptvorg-india.m3u",
-            // v2.45 — HD-STREAM APK ka curated Jio set (rctv-data pe host): 1141 tokenless
-            // .mpd (mblive 429 / pllive 686 / nw18 26) + 1139 inline clearkeys. APK ke baaki
-            // sources dead the (tokens Nov-expired, allinonereborn proxy 404, sony/slivi 403)
-            // — sirf *.jio.com filtered. END pe rakha hai: same naam ke existing (working)
-            // entries score-ties jeetein.
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/hdstream-jio.json",
+            // v2.45 ka hdstream-jio.json REMOVE (v2.47): wo 1141 tokenless .mpd the — Jio ke
+            // naye Akamai token-auth (__hdnea__) ke baad tokenless static .mpd dead hain (v2.42
+            // se confirmed) — IPTV me "bahut saare channels working nahi" ka main culprit yahi
+            // 1141 ka dead bulk tha.
         )),
     )
 
-    // Sources parallel download hote hain (IPTV v2.46 se 6 lists — iptv-org 13 → 1 merged)
+    // Sources parallel download hote hain (IPTV v2.47 se 9 lists — live API + sflex 4 + org merged)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
     // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
