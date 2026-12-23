@@ -124,21 +124,12 @@ object Channels {
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/airtel-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/vzy-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/starshare-india.m3u",
-            // Stream vibe app ke 2 packs (v2.36) — v2.37 se sirf India channels (tvg-id country filter):
-            // 1) India All Languages Mega Pack — countries/in + 11 Indian languages
-            // 2) Hindi Live TV & Entertainment — languages/hin (Mega ke andar bhi — ek hi fetch)
-            "https://iptv-org.github.io/iptv/countries/in.m3u",
-            "https://iptv-org.github.io/iptv/languages/hin.m3u",
-            "https://iptv-org.github.io/iptv/languages/ben.m3u",
-            "https://iptv-org.github.io/iptv/languages/guj.m3u",
-            "https://iptv-org.github.io/iptv/languages/kan.m3u",
-            "https://iptv-org.github.io/iptv/languages/mal.m3u",
-            "https://iptv-org.github.io/iptv/languages/mar.m3u",
-            "https://iptv-org.github.io/iptv/languages/nep.m3u",
-            "https://iptv-org.github.io/iptv/languages/pan.m3u",
-            "https://iptv-org.github.io/iptv/languages/tam.m3u",
-            "https://iptv-org.github.io/iptv/languages/tel.m3u",
-            "https://iptv-org.github.io/iptv/languages/urd.m3u",
+            // v2.46 — iptv-org ke 13 lists (countries/in + 12 languages) ki jagah EK hosted
+            // tested snapshot (rctv-data): 791 India channels — HK liveness test (2026-12-23)
+            // se 37 evidence-dead (404/html/net-response) removed + 705 naam-dupes merged.
+            // 13 fetch ki jagah 1 — IPTV load bhi tez. (indiaOnly filter ki zarurat nahi —
+            // file already India-only hai.)
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/iptvorg-india.m3u",
             // v2.45 — HD-STREAM APK ka curated Jio set (rctv-data pe host): 1141 tokenless
             // .mpd (mblive 429 / pllive 686 / nw18 26) + 1139 inline clearkeys. APK ke baaki
             // sources dead the (tokens Nov-expired, allinonereborn proxy 404, sony/slivi 403)
@@ -148,7 +139,7 @@ object Channels {
         )),
     )
 
-    // Sources parallel download hote hain (IPTV me 16 lists hain — serial me pehli load lambi hoti)
+    // Sources parallel download hote hain (IPTV v2.46 se 6 lists — iptv-org 13 → 1 merged)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
     // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
