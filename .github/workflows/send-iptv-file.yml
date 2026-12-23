@@ -11,6 +11,10 @@ on:
         description: "File ka naam jo admin ko dikhega"
         required: false
         default: "RC-TV-IPTV-COMBINED.m3u"
+      caption:
+        description: "DM caption (khali chhodo to default combined-file caption jayega)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -34,8 +38,12 @@ jobs:
           TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_ADMIN_ID: "1345802943"
           FILE_NAME: ${{ github.event.inputs.file_name }}
+          CAPTION: ${{ github.event.inputs.caption }}
         run: |
-          cat > /tmp/cap.txt <<'EOF'
+          if [ -n "$CAPTION" ]; then
+            printf '%s' "$CAPTION" > /tmp/cap.txt
+          else
+            cat > /tmp/cap.txt <<'EOF'
           📡 RC TV — IPTV COMBINED FILE (v2.48 ke saare 8 M3U sources)
 
           • 4609 channels — allino2 (1235) + eliteyash (1255) + MX Player (128) + Sony×2 (45) + sflex jiotvplus (1000) + airtel (155) + iptvorg (791)
@@ -45,7 +53,8 @@ jobs:
 
           ⚠️ Note: 02-eliteyash / 04-sony1 / 05-sony2 wale groups me dead dikhe to wo token expiry hai (3-6h) — hosted link se fresh file lo.
           EOF
-          sed -i 's/^          //' /tmp/cap.txt
+            sed -i 's/^          //' /tmp/cap.txt
+          fi
           curl -sS --max-time 300 -o /tmp/send.json \
             -F "chat_id=${TG_ADMIN_ID}" \
             -F "document=@sendfile;filename=${FILE_NAME}" \
