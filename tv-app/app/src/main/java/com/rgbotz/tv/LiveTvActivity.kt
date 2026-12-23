@@ -117,28 +117,36 @@ object Channels {
         LServer("IPTV", listOf(
             // v2.47 — JioTV LIVE API (v3.0/v3.1) + worker/npoint extras IPTV me bhi PEHLE:
             // har session FRESH __hdnea__ tokened URLs (+PlusTV jaisa — user-verified working).
-            // Cookie-backed entries score jeet ke same-naam sflex entries replace karte hain,
+            // Cookie-backed entries score jeet ke same-naam entries replace karte hain,
             // to IPTV ka Jio bulk ab guaranteed-fresh hai.
             JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW,
-            // v2.41 se sflex ke CHAARO playlists pre-filtered static (rctv-data pe host, GitHub
-            // Actions har 6h auto-refresh karta hai): non-Jio (Airtel/Vzy/StarShare) + sflex-only
-            // Jio names. Jio-name dupes live-API se haarte hain (score kam).
-            // India-only: jiotvplus 1000 / airtel 163 / vzy 129 / starshare 1322 channels, 0 foreign.
+            // v2.48 — HD-STREAM-NEW APK ke sources (user: "is app me mostly working channels
+            // hai wo daal do"). Sab HK-probe verified (Dec 23):
+            // 1) allinonereborn2.online — JioTV proxy, 1189 ch: play-time pe 302 → Jio CDN
+            //    FRESH __hdnea__ token ke saath (purana allinonereborn dead tha, ye naya domain).
+            // 2) eliteyash worker — 718 Jio ch, 702 direct __hdnea__-tokened .mpd.
+            // 3) MX Player India — 141 ch (cloudfront m3u8). 4) Sony×2 — 45 ch, playlist.php
+            //    har fetch pe naye hdnea tokens generate karta hai (3h window).
+            "https://allinonereborn2.online/jiotv-m3u/jtv3889.m3u8",
+            "https://eliteyashm3u.mehengipadegi.workers.dev/",
+            "https://playlist-by-xfireflix.pages.dev/India/mxplayer",
+            "https://raw.githubusercontent.com/sportlive18/Sonyliv-Playlist-Autoupdate/main/sony.m3u",
+            "https://premiumplugx.com/sony2/playlist.php?m3u",
+            // v2.41 se sflex static (rctv-data, Actions har 6h refresh): jiotvplus (Jio
+            // redirectors) + airtel hi rakhe — VZY + STARSHARE REMOVE (user request v2.48 —
+            // India me inke channels mostly dead the).
+            // India-only: jiotvplus 1000 / airtel 163 channels, 0 foreign.
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotvplus-india.m3u",
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/airtel-india.m3u",
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/vzy-india.m3u",
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/starshare-india.m3u",
             // v2.46 — iptv-org ke 13 lists ka merged tested snapshot (rctv-data): 791 India
             // channels — HK liveness test (2026-12-23) se evidence-dead removed + dupes merged.
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/iptvorg-india.m3u",
-            // v2.45 ka hdstream-jio.json REMOVE (v2.47): wo 1141 tokenless .mpd the — Jio ke
-            // naye Akamai token-auth (__hdnea__) ke baad tokenless static .mpd dead hain (v2.42
-            // se confirmed) — IPTV me "bahut saare channels working nahi" ka main culprit yahi
-            // 1141 ka dead bulk tha.
+            // History: hdstream-jio.json REMOVE (v2.47 — 1141 tokenless .mpd Jio ke Akamai
+            // token-auth se dead), vzy/starshare REMOVE (v2.48 — user request).
         )),
     )
 
-    // Sources parallel download hote hain (IPTV v2.47 se 9 lists — live API + sflex 4 + org merged)
+    // Sources parallel download hote hain (IPTV v2.48 se 12 lists — live API + HD-STREAM 5 + sflex 2 + org)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
     // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
