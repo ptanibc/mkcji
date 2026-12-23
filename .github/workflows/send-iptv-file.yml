@@ -1,0 +1,56 @@
+name: Send IPTV file to admin (DM only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_url:
+        description: "File ka URL (default: combined IPTV m3u)"
+        required: false
+        default: "https://raw.githubusercontent.com/ptanibc/rctv-data/main/iptv-combined.m3u"
+      file_name:
+        description: "File ka naam jo admin ko dikhega"
+        required: false
+        default: "RC-TV-IPTV-COMBINED.m3u"
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: File download
+        env:
+          FILE_URL: ${{ github.event.inputs.file_url }}
+        run: |
+          curl -sL --max-time 300 -o sendfile "$FILE_URL"
+          echo "File: $(stat -c %s sendfile) bytes"
+          [ -s sendfile ] || { echo "download FAIL — file khali"; exit 1; }
+
+      - name: Admin DM (sirf admin — channel/state untouched)
+        env:
+          TG_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_ADMIN_ID: "1345802943"
+          FILE_NAME: ${{ github.event.inputs.file_name }}
+        run: |
+          cat > /tmp/cap.txt <<'EOF'
+          📡 RC TV — IPTV COMBINED FILE (v2.48 ke saare 8 M3U sources)
+
+          • 4609 channels — allino2 (1235) + eliteyash (1255) + MX Player (128) + Sony×2 (45) + sflex jiotvplus (1000) + airtel (155) + iptvorg (791)
+          • Har channel ke group me SOURCE-tag hai (01-HDSTREAM-allino2, 02-HDSTREAM-eliteyash …) — player me group-filter karke test karo kaunsa source chalta hai
+          • Hosted link (har 6h auto-refresh, ye file purani ho jaye to isi link se fresh milegi):
+          https://raw.githubusercontent.com/ptanibc/rctv-data/main/iptv-combined.m3u
+
+          ⚠️ Note: 02-eliteyash / 04-sony1 / 05-sony2 wale groups me dead dikhe to wo token expiry hai (3-6h) — hosted link se fresh file lo.
+          EOF
+          sed -i 's/^          //' /tmp/cap.txt
+          curl -sS --max-time 300 -o /tmp/send.json \
+            -F "chat_id=${TG_ADMIN_ID}" \
+            -F "document=@sendfile;filename=${FILE_NAME}" \
+            -F "caption=</tmp/cap.txt" \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendDocument" || { cat /tmp/send.json; exit 1; }
+          jq -e '.ok == true' /tmp/send.json >/dev/null || { cat /tmp/send.json; echo "admin DM FAIL"; exit 1; }
+          DM=$(jq -r '.result.message_id' /tmp/send.json)
+          echo "admin DM sent — message_id: $DM"
