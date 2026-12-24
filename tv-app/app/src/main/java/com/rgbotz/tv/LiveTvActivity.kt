@@ -121,17 +121,24 @@ object Channels {
             // to IPTV ka Jio bulk ab guaranteed-fresh hai.
             JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW,
             // v2.48 — HD-STREAM-NEW APK ke sources (user: "is app me mostly working channels
-            // hai wo daal do"). Sab HK-probe verified (Dec 23):
-            // 1) allinonereborn2.online — JioTV proxy, 1189 ch: play-time pe 302 → Jio CDN
+            // hai wo daal do"). Sab HK-probe verified:
+            // 1) allinonereborn2.online — JioTV proxy, ~1235 ch: play-time pe 302 → Jio CDN
             //    FRESH __hdnea__ token ke saath (purana allinonereborn dead tha, ye naya domain).
-            // 2) eliteyash worker — 718 Jio ch, 702 direct __hdnea__-tokened .mpd.
-            // 3) MX Player India — 141 ch (cloudfront m3u8). 4) Sony×2 — 45 ch, playlist.php
-            //    har fetch pe naye hdnea tokens generate karta hai (3h window).
+            // 2) eliteyash worker — ~1255 Jio ch, direct __hdnea__-tokened .mpd.
+            // 3) Sony×2 — 45 ch, playlist.php har fetch pe naye hdnea tokens (3h window).
             "https://allinonereborn2.online/jiotv-m3u/jtv3889.m3u8",
             "https://eliteyashm3u.mehengipadegi.workers.dev/",
-            "https://playlist-by-xfireflix.pages.dev/India/mxplayer",
             "https://raw.githubusercontent.com/sportlive18/Sonyliv-Playlist-Autoupdate/main/sony.m3u",
             "https://premiumplugx.com/sony2/playlist.php?m3u",
+            // v2.49 — HD-STREAM-NEW (10) APK ka naya "HD STREAM" source: premiumplugx.live
+            // jiotv playlist — 1304 Jio ch INLINE CLEARKEYS + UA + logos ke saath, har fetch
+            // pe fresh tokens. HK probe: sample URLs → 451 = India-geo CDN (GEO-OK, +PlusTV
+            // jaisa same CDN). APK(10) ke baaki naye: jiko-tv/z5 = HTML apps (playlist nahi),
+            // hot.php = transient hotstar event streams (skip), ppx-vzy = user ne vzy REMOVE
+            // karwaya tha (v2.48) — naya vzy bhi add nahi kiya.
+            // MX Player (xfireflix) REMOVE (v2.49): probe me 125/128 DEAD — cloudfront
+            // distributions delete ho gaye.
+            "https://premiumplugx.live/jiotv/playlist.php",
             // v2.41 se sflex static (rctv-data, Actions har 6h refresh): jiotvplus (Jio
             // redirectors) + airtel hi rakhe — VZY + STARSHARE REMOVE (user request v2.48 —
             // India me inke channels mostly dead the).
@@ -142,11 +149,12 @@ object Channels {
             // channels — HK liveness test (2026-12-23) se evidence-dead removed + dupes merged.
             "https://raw.githubusercontent.com/ptanibc/rctv-data/main/iptvorg-india.m3u",
             // History: hdstream-jio.json REMOVE (v2.47 — 1141 tokenless .mpd Jio ke Akamai
-            // token-auth se dead), vzy/starshare REMOVE (v2.48 — user request).
+            // token-auth se dead), vzy/starshare REMOVE (v2.48 — user request),
+            // mxplayer REMOVE (v2.49 — probe-dead), ppx-jiotv ADD (v2.49 — HD-STREAM-NEW (10)).
         )),
     )
 
-    // Sources parallel download hote hain (IPTV v2.48 se 12 lists — live API + HD-STREAM 5 + sflex 2 + org)
+    // Sources parallel download hote hain (IPTV v2.49 se 12 lists — live API + HD-STREAM 5 + sflex 2 + org)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
     // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
