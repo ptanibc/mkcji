@@ -130,6 +130,18 @@ object Channels {
             "https://premiumplugx.com/sony2/playlist.php?m3u",
             "https://premiumplugx.live/jiotv/playlist.php",
             //
+            // v2.51 — USER ke 3 naye premiumplugx sources (sab HK-probe verified):
+            // 6) premiumplugx.net — 1275 ch PROXY-STYLE (stream?id=stable-id): token play-time
+            //    pe inject hota hai, playlist URLs KABHI expire nahi hote (allino2 jaisa).
+            //    guessMime() ab stream?id= ko mpd hint deta hai (ExoPlayer progressive-fail fix).
+            // 7) premiumplugx.live/stb/playlist.php — 1201 ch direct jiotvpllive .mpd
+            //    (STB variant; sample URLs 451 = India-geo CDN, GEO-OK).
+            // 8) stb.premiumplugx.net — 1160 ch proxy-style STB (stream?id=, 451 = GEO-OK;
+            //    kuch dead ids 404 dete hain — app live fetch pe fresh list leta hai).
+            "https://premiumplugx.net",
+            "https://premiumplugx.live/stb/playlist.php",
+            "https://stb.premiumplugx.net/",
+            //
             // (b) user ka India FREE channels playlist (v2.50): 737 ch — HK probe me 685
             // ALIVE + 52 GEO-OK + 0 DEAD. 0 tokens (free CDN streams) — kabhi expire nahi
             // hote. rctv-data pe hosted (india-free-channels.m3u), groups "09-INDIA-FREE | ...".
@@ -141,11 +153,12 @@ object Channels {
             // - sflex jiotvplus + airtel (HK-unverifiable, HD-STREAM sources se overlap)
             // - iptvorg-india snapshot (iska HK-verified subset hi ab user playlist me hai)
             // History: hdstream-jio.json REMOVE (v2.47), vzy/starshare REMOVE (v2.48),
-            // mxplayer REMOVE (v2.49), live-api/sflex/iptvorg REMOVE (v2.50).
+            // mxplayer REMOVE (v2.49), live-api/sflex/iptvorg REMOVE (v2.50),
+            // ppx.net + stb×2 ADD (v2.51 — user request).
         )),
     )
 
-    // Sources parallel download hote hain (IPTV v2.50 se 6 lists — HD-STREAM 5 + INDIA-FREE 1)
+    // Sources parallel download hote hain (IPTV v2.51 se 9 lists — HD-STREAM 5 + ppx 3 + INDIA-FREE 1)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
     // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
@@ -383,6 +396,10 @@ object Channels {
     private fun guessMime(url: String): String = when {
         url.contains(".mpd") -> "mpd"
         url.contains(".m3u8") || url.contains(".m3u") -> "hls"
+        // v2.51 — extension-less proxy streams (premiumplugx stream?id=...): ye Jio DASH
+        // (.mpd) serve karte hain; bina hint ke ExoPlayer progressive samajh ke fail hota
+        // hai (wahi Vzy manifest.php wala case). Dono ppx proxy lists Jio hi dete hain.
+        url.contains("stream?id=") -> "mpd"
         else -> ""
     }
 
