@@ -79,7 +79,7 @@ object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
-    private const val CACHE_V = 5      // cache schema — badne par purane (dead-URL) caches skip
+    private const val CACHE_V = 6      // cache schema — badne par purane (dead-URL) caches skip
 
     // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
     // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,
@@ -109,6 +109,11 @@ object Channels {
     // — purana Live TV user ke 3 apps ke worker-model pe shift (WORKER_* Channels object me).
     private val jioKeysLock = Any()
     private var jioKeys: JSONObject? = null   // {channel_id|norm-naam: {license, name}}
+    // v2.57 — AUTO-SYNC: teeno TV tabs ka raw feed SHARED. Ek tab pe fetch safal hua to
+    // wahi raw (10 min tak) doosre tabs bhi reuse karte hain — apne worker se map karke.
+    // Jio API kisi tab pe fail ho to list kabhi khali nahi hoti (v2.53 bug ka final guard).
+    private var jioSharedRaw: List<Pair<JSONObject, Boolean>>? = null   // (raw entry, isApi?)
+    private var jioSharedTs = 0L
 
     val SERVERS = listOf(
         // v2.53 — LIVE TV RESET (user: "Live tv ka bhi purana delete karke ye 3 karo add"):
@@ -243,13 +248,23 @@ object Channels {
         // v2.44 — worker (cookie-backed) entries pehle process: byId/byName index me worker jeete,
         // npoint mirror/snapshot sirf gaps bharte hain
         texts.sortByDescending { it.first.contains("streamxlive.workers.dev") }
-        val api = ArrayList<Channel>()
-        val fb = ArrayList<Channel>()
+        val apiRaw = ArrayList<JSONObject>()
+        val fbRaw = ArrayList<JSONObject>()
         for ((s, t) in texts) {
             if (t.contains("#EXTM3U") || t.contains("#EXTINF")) continue
-            if (s.contains("getMobileChannelList")) api.addAll(parse(t).mapNotNull { map(it, server.worker) })
-            else fb.addAll(parse(t).mapNotNull { map(it, server.worker) })
+            if (s.contains("getMobileChannelList")) apiRaw.addAll(parse(t)) else fbRaw.addAll(parse(t))
         }
+        if (apiRaw.isNotEmpty() || fbRaw.isNotEmpty()) {
+            jioSharedRaw = apiRaw.map { it to true } + fbRaw.map { it to false }
+            jioSharedTs = System.currentTimeMillis()
+        } else if (jioSharedRaw != null && System.currentTimeMillis() - jioSharedTs < 10 * 60_000L) {
+            // fetch fail — doosre tab ka shared raw reuse (AUTO-SYNC)
+            for ((o, isApi) in jioSharedRaw!!) { if (isApi) apiRaw.add(o) else fbRaw.add(o) }
+        }
+        val api = ArrayList<Channel>()
+        val fb = ArrayList<Channel>()
+        for (o in apiRaw) map(o, server.worker)?.let { api.add(it) }
+        for (o in fbRaw) map(o, server.worker)?.let { fb.add(it) }
         // fallback index: channel_id + naam dono pe
         val byId = HashMap<String, Channel>(); val byName = HashMap<String, Channel>()
         for (f in fb) {
@@ -371,14 +386,18 @@ object Channels {
         // pe "" rehta hai. Direct .mpd entries (backup/edge cases) ke liye clearkey
         // jiotv-keys-byid se (channel_id pehle, phir naam).
         var license = buildLicense(o)
-        if (license.isEmpty() && mime == "mpd") license = jioKeyFor(cid, name)
+        // v2.57 — mime gate hata: worker-URL entries (mime "") ko bhi clearkey PREFILL karo
+        // (jiotv-keys-byid) — warna resolve fail hone par backup bina-license jata tha
+        // (ERROR_DRM_NO_LICENSE, Colors HD wala case)
+        if (license.isEmpty()) license = jioKeyFor(cid, name)
         return Channel(o.optString("id").ifEmpty { cid }, name, logo,
             guessCategory(o, name), raw, bak, headers, license, emptyMap(), mime)
     }
 
     /** JioTV clearkey lookup (v2.42): jiotv-keys-byid.json — keys = channel_id + normalized naam.
-     *  Ek hi baar lazy fetch, phir memory (har channel pe network nahi). */
-    private fun jioKeyFor(id: String, name: String): String {
+     *  Ek hi baar lazy fetch, phir memory (har channel pe network nahi).
+     *  v2.57 — PUBLIC: LivePlayActivity ka resolve-worker fallback bhi isi ko use karta hai. */
+    fun jioKeyFor(id: String, name: String): String {
         val k = synchronized(jioKeysLock) {
             if (jioKeys == null) {
                 jioKeys = try {

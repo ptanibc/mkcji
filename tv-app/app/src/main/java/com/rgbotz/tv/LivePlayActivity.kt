@@ -55,6 +55,8 @@ class LivePlayActivity : BaseActivity() {
     private var playingBackup = false
     private var freshRetried = false
     private var crossRetried = false
+    /** v2.57 — is play me kaunse stream-workers try ho chuke (auto server-switch ke liye). */
+    private val triedW = mutableSetOf<String>()
     /** Kaunsa section: TV (0..3) ya IPTV (4) — retry isi section ke servers me dhoondhta hai. */
     private var section = 0
 
@@ -96,22 +98,28 @@ class LivePlayActivity : BaseActivity() {
         playingBackup = false
         freshRetried = false
         crossRetried = false
+        triedW.clear()
         play(c.url)
     }
 
-    /** v2.53/v2.55 — PlusTV/InPlex/Drive-APK stream worker resolver: ?id=<jio_channel_id> →
-     *  JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId, key}] — har call pe FRESH token.
-     *  v2.55: PEHLE channel ke apne TAB ka worker (PlusTV/InPlex/JioTV+ tab ke hisaab se —
-     *  wahi app ka engine), phir baaki do mirrors. Sab fail → tokenless catchup backup →
-     *  error. */
-    private fun resolveWorker(url: String, tried: Set<String> = emptySet()) {
+    /** v2.57 — PlusTV/InPlex/Drive-APK stream worker resolver: ?id=<jio_channel_id> → JSON
+     *  [{channel_id, mpd_url, cookie(__hdnea__), keyId, key, all_keys}] — har call pe FRESH
+     *  token. Sequence: channel ke APNE tab ka worker → baaki mirrors (triedW me track —
+     *  player error par bhi isi chain se AGLE worker pe AUTO-SWITCH hota hai) → tokenless
+     *  catchup backup → freshRetry → crossServerRetry → error.
+     *  v2.57 FIXES: (1) worker ab JSON ke baad footer text jodta hai — JSONArray(t) throw
+     *  karta tha, ab sirf [..] hissa parse hota hai (Colors HD wala NO_LICENSE bug);
+     *  (2) all_keys PEHLE (video+audio dono keys), warna ek key se doosri track fail;
+     *  (3) key na mile to Channels.jioKeyFor (jiotv-keys-byid) se clearkey;
+     *  (4) returned path verify — galat channel play ho usse pehle pakdo. */
+    private fun resolveWorker(url: String) {
         loading.visibility = View.VISIBLE
         errorPanel.visibility = View.GONE
         loadingText.text = "${ch.name} — fresh link le rahe hain…"
         val cid = url.substringAfter("id=").substringBefore("&").trim()
         val own = url.substringBefore("?id=").trim()   // channel ke tab ka apna worker
         val next = (listOf(own) + listOf(Channels.WORKER_PLUS, Channels.WORKER_INPLEX, Channels.WORKER_GEO))
-            .distinct().filter { it.isNotEmpty() && it !in tried }
+            .distinct().filter { it.isNotEmpty() && it !in triedW }
         if (next.isEmpty() || cid.isEmpty()) {
             val bak = ch.backup
             if (bak.isNotEmpty()) {
@@ -129,6 +137,7 @@ class LivePlayActivity : BaseActivity() {
             return
         }
         val w = next.first()
+        triedW.add(w)
         App.inst.io.launch {
             val resolved: Channel? = try {
                 val conn = URL("$w?id=$cid").openConnection() as HttpURLConnection
@@ -136,24 +145,40 @@ class LivePlayActivity : BaseActivity() {
                 conn.readTimeout = 12_000
                 conn.setRequestProperty("User-Agent", Channels.UA)
                 val t = conn.inputStream.bufferedReader().use { it.readText() }
-                val arr = JSONArray(t)
+                // footer-tolerant parse: sirf pehle '[' se last ']' tak ka JSON hissa
+                val i = t.indexOf('['); val j = t.lastIndexOf(']')
+                val arr = JSONArray(if (i >= 0 && j > i) t.substring(i, j + 1) else t)
+                // channel_id match wali entry pehle, warna pehli valid-url entry
+                var best: JSONObject? = null
+                for (k in 0 until arr.length()) {
+                    val o = arr.optJSONObject(k) ?: continue
+                    val hasUrl = o.optString("mpd_url").startsWith("http")
+                        || o.optString("m3u8_url").startsWith("http") || o.optString("url").startsWith("http")
+                    if (!hasUrl) continue
+                    if (o.optString("channel_id") == cid) { best = o; break }
+                    if (best == null) best = o
+                }
                 var r: Channel? = null
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
+                val o = best
+                if (o != null) {
                     val raw = o.optString("mpd_url").ifEmpty { o.optString("m3u8_url") }
                         .ifEmpty { o.optString("url") }
-                    if (!raw.startsWith("http")) continue
-                    val headers = HashMap<String, String>()
-                    o.optString("cookie").takeIf { it.isNotEmpty() && it != "null" }?.let { headers["Cookie"] = it }
-                    if (raw.contains("jio.com") && headers.none { it.key.equals("User-Agent", true) })
-                        headers["User-Agent"] = Channels.JIO_UA
-                    val kid = o.optString("keyId").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-                    val key = o.optString("key").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-                    val lic = if (kid.isNotEmpty() && key.isNotEmpty()) "$kid:$key" else ""
-                    val mime = if (raw.contains(".m3u8")) "hls" else "mpd"
-                    // worker key na de to list-time license (npoint clearkey) zinda rehta hai
-                    r = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic.ifEmpty { ch.license }, emptyMap(), mime)
-                    break
+                    if (raw.startsWith("http") && workerPathOk(raw)) {
+                        val headers = HashMap<String, String>()
+                        o.optString("cookie").takeIf { it.isNotEmpty() && it != "null" }?.let { headers["Cookie"] = it }
+                        if (raw.contains("jio.com") && headers.none { it.key.equals("User-Agent", true) })
+                            headers["User-Agent"] = Channels.JIO_UA
+                        // all_keys PEHLE (video+audio), phir kid:key, phir jiotv-keys-byid
+                        val allk = o.optString("all_keys").takeIf { it.isNotEmpty() && it != "null" && it.contains(':') } ?: ""
+                        val kid = o.optString("keyId").takeIf { it.isNotEmpty() && it != "null" }
+                            ?: o.optString("key_id").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+                        val key = o.optString("key").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+                        val lic = if (allk.isNotEmpty()) allk
+                            else if (kid.length == 32 && key.length == 32) "$kid:$key"
+                            else Channels.jioKeyFor(ch.id, ch.name)
+                        val mime = if (raw.contains(".m3u8")) "hls" else "mpd"
+                        r = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic, emptyMap(), mime)
+                    }
                 }
                 r
             } catch (_: Throwable) { null }
@@ -163,11 +188,32 @@ class LivePlayActivity : BaseActivity() {
                     ch = resolved
                     play(resolved.url)
                 } else {
-                    resolveWorker(url, tried + w)
+                    resolveWorker(url)
                 }
             }
         }
     }
+
+    /** v2.57 — worker ka returned /bpk-tv/<NAME>/ path isi channel ka hai? (id-drift guard:
+     *  galat channel play ho usse pehle hi pakdo — mismatch = resolve fail → agla worker) */
+    private fun workerPathOk(streamUrl: String): Boolean {
+        val wp = Regex("/bpk-tv/([^/]+)/").find(streamUrl)?.groupValues?.get(1) ?: return true
+        val pn = pathBase(wp)
+        // channel ka APNA path (backup/static url) — sabse reliable reference
+        val ref = listOf(ch.backup, ch.url).firstNotNullOfOrNull { u ->
+            Regex("/bpk-tv/([^/]+)/").find(u)?.groupValues?.get(1)
+        }
+        if (ref != null) {
+            val rn = pathBase(ref)
+            return pn == rn || pn.contains(rn) || rn.contains(pn)
+        }
+        // path reference nahi hai to naam se (chhote naam pe false-match na ho — length guard)
+        val n = pathBase(ch.name)
+        if (n.length >= 5) return pn.contains(n) || n.contains(pn)
+        return true
+    }
+
+    private fun pathBase(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
 
     private fun play(url: String) {
         // v2.53 — worker URLs (?id=) pehle RESOLVE hote hain: fresh __hdnea__ cookie +
@@ -277,7 +323,12 @@ class LivePlayActivity : BaseActivity() {
             btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onPlayerError(error: PlaybackException) {
-            if (!playingBackup && ch.backup.isNotEmpty()) {
+            // v2.57 — AUTO SERVER SWITCH (user: "same channel ek me na chale to auto switch
+            // server"): pehle AGLE workers (fresh-token mirrors), phir backup, phir fresh
+            // link, phir doosre server tabs — last me hi error panel.
+            if (ch.url.contains("?id=") && ch.url.contains("workers.dev") && triedW.size < 3) {
+                resolveWorker(ch.url)
+            } else if (!playingBackup && ch.backup.isNotEmpty()) {
                 playingBackup = true
                 play(ch.backup)
             } else if (!freshRetried) {
