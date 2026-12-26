@@ -45,8 +45,10 @@ class Channel(
     val mime: String = "",
 )
 
-/** Ek live TV server: apni channel-list sources (JSON ya M3U — fetch khud pehchan leta hai). */
-class LServer(val name: String, val sources: List<String>)
+/** Ek live TV server: apni channel-list sources (JSON ya M3U — fetch khud pehchan leta hai).
+ *  v2.55 — worker = isi server ke channels ka PLAYBACK worker (?id= resolver pehle isi ko
+ *  try karta hai, fail to baaki mirrors). Default = PlusTV ka eliteapiyash. */
+class LServer(val name: String, val sources: List<String>, val worker: String = Channels.WORKER_PLUS)
 
 /**
  * Live channel sources. 5 servers hain:
@@ -75,9 +77,9 @@ class LServer(val name: String, val sources: List<String>)
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    const val IPTV_SERVER = 1          // SERVERS index — IPTV tile isi ko seedha kholta hai
-    const val TV_SERVER_LAST = 0       // TV section ka last index (0..0 = Live TV); IPTV alag section hai
-    private const val CACHE_V = 4      // cache schema — badne par purane (dead-URL) caches skip
+    const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
+    const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
+    private const val CACHE_V = 5      // cache schema — badne par purane (dead-URL) caches skip
 
     // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
     // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,
@@ -99,6 +101,9 @@ object Channels {
         "https://jiotv.data.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F"
     private const val JIO_KEYS_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv-keys-byid.json"
     private const val JIO_CATCHUP = "https://jiotv.catchup.cdn.jio.com"
+    // v2.55 — global backup list (942 ch, 890 channel_id, rctv-data global CDN) — teeno
+    // TV tabs ka 3rd source; Jio API fail ho to bhi list kabhi khali nahi hoti (v2.53 bug)
+    private const val PLUSTV_BACKUP = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json"
     // v2.53 — GEO_LIVE_URL (list-mode ab 400 "Give a Valid ID" deta hai — worker per-channel
     // ho gaya), JIO_NPOINT_NEW (3564a6de) aur JIO_FALLBACK_URL (plustv-npoint snapshot) REMOVE
     // — purana Live TV user ke 3 apps ke worker-model pe shift (WORKER_* Channels object me).
@@ -112,14 +117,15 @@ object Channels {
         // resolver LivePlayActivity me). PURANE SAB REMOVE: JioStar tab (lemajekaat1 worker +
         // npoint 5122554ee81206923fa7), +PlusTV npoints (3564a6de + plustv-npoint.json
         // snapshot), JioTV+ tab (jiotv.json sflex redirectors), GEO_LIVE_URL-as-list.
-        // v2.54 — GLOBAL BACKUP wapas (v2.53 ka list-empty bug): Jio API geo/shape-fail par
-        // sirf geo sources bache the → list khali. plustv-npoint.json (942 ch, 890
-        // channel_id, rctv-data global CDN) ab backup source hai — map() in entries ko bhi
-        // worker-URL deta hai (fresh tokens), static tokenless URLs backup me rehte hain.
-        LServer("Live TV", listOf(
-            JIO_LIST_V30, JIO_LIST_V31,
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json",
-        )),
+        // v2.55 — USER: "me 3 app diya tha live tv ke liye, 3 no ke server name dikhao" —
+        // teeno APKs ke naam ke TABS. Har tab me wahi channel-list (Jio getMobileChannelList
+        // v3.0/v3.1 + plustv-npoint.json global backup — teeno apps ka list-backend yahi hai,
+        // unke npoints 404/dead hain) par PLAYBACK WORKER alag = wahi app ka apna stream
+        // engine: PlusTV = eliteapiyash, InPlex = inplexapi, JioTV+ (Drive APK) = geolive.
+        // Resolver pehle tab ka APNA worker try karta hai, fail to baaki do (mirrors).
+        LServer("PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP)),
+        LServer("InPlex", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP), Channels.WORKER_INPLEX),
+        LServer("JioTV+", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP), Channels.WORKER_GEO),
         LServer("IPTV", listOf(
             // v2.52 — USER DECISION: IPTV me PURANA SAB hata do, sirf ye 2 naye sflex
             // playlists rakho: (1) VZY — http://sflex.live/SFlex-Vzy/playlist.php
@@ -241,8 +247,8 @@ object Channels {
         val fb = ArrayList<Channel>()
         for ((s, t) in texts) {
             if (t.contains("#EXTM3U") || t.contains("#EXTINF")) continue
-            if (s.contains("getMobileChannelList")) api.addAll(parse(t).mapNotNull { map(it) })
-            else fb.addAll(parse(t).mapNotNull { map(it) })
+            if (s.contains("getMobileChannelList")) api.addAll(parse(t).mapNotNull { map(it, server.worker) })
+            else fb.addAll(parse(t).mapNotNull { map(it, server.worker) })
         }
         // fallback index: channel_id + naam dono pe
         val byId = HashMap<String, Channel>(); val byName = HashMap<String, Channel>()
@@ -300,7 +306,7 @@ object Channels {
         return null
     }
 
-    private fun map(o: JSONObject): Channel? {
+    private fun map(o: JSONObject, worker: String): Channel? {
         val name = o.optString("name").ifEmpty { o.optString("channel_name") }
             .ifEmpty { o.optString("channelName") }.trim()
         if (name.isEmpty() || name.equals("null", true)) return null
@@ -334,7 +340,7 @@ object Channels {
             } else {
                 bak = raw   // npoint/static entries ka tokenless URL backup bana
             }
-            raw = Channels.WORKER_PLUS + "?id=" + cid
+            raw = worker + "?id=" + cid
         } else if (raw.isEmpty() || raw.startsWith("/")) {
             if (raw.startsWith("/")) raw = JIO_CATCHUP + raw
             else return null

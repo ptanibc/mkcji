@@ -99,17 +99,19 @@ class LivePlayActivity : BaseActivity() {
         play(c.url)
     }
 
-    /** v2.53 — PlusTV/InPlex/Drive-APK stream worker resolver: ?id=<jio_channel_id> → JSON
-     *  [{channel_id, mpd_url, cookie(__hdnea__), keyId, key}] — har call pe FRESH token.
-     *  Sequence: PlusTV (eliteapiyash) → InPlex (inplexapi) → GEO (geolive) — teeno ek hi
-     *  backend ke mirrors hain. Sab fail → channel ka tokenless catchup backup → error. */
+    /** v2.53/v2.55 — PlusTV/InPlex/Drive-APK stream worker resolver: ?id=<jio_channel_id> →
+     *  JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId, key}] — har call pe FRESH token.
+     *  v2.55: PEHLE channel ke apne TAB ka worker (PlusTV/InPlex/JioTV+ tab ke hisaab se —
+     *  wahi app ka engine), phir baaki do mirrors. Sab fail → tokenless catchup backup →
+     *  error. */
     private fun resolveWorker(url: String, tried: Set<String> = emptySet()) {
         loading.visibility = View.VISIBLE
         errorPanel.visibility = View.GONE
         loadingText.text = "${ch.name} — fresh link le rahe hain…"
         val cid = url.substringAfter("id=").substringBefore("&").trim()
-        val next = listOf(Channels.WORKER_PLUS, Channels.WORKER_INPLEX, Channels.WORKER_GEO)
-            .filter { it !in tried }
+        val own = url.substringBefore("?id=").trim()   // channel ke tab ka apna worker
+        val next = (listOf(own) + listOf(Channels.WORKER_PLUS, Channels.WORKER_INPLEX, Channels.WORKER_GEO))
+            .distinct().filter { it.isNotEmpty() && it !in tried }
         if (next.isEmpty() || cid.isEmpty()) {
             val bak = ch.backup
             if (bak.isNotEmpty()) {
