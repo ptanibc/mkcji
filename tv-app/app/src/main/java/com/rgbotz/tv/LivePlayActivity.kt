@@ -29,6 +29,8 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 
 /**
@@ -97,7 +99,80 @@ class LivePlayActivity : BaseActivity() {
         play(c.url)
     }
 
+    /** v2.53 — PlusTV/InPlex/Drive-APK stream worker resolver: ?id=<jio_channel_id> → JSON
+     *  [{channel_id, mpd_url, cookie(__hdnea__), keyId, key}] — har call pe FRESH token.
+     *  Sequence: PlusTV (eliteapiyash) → InPlex (inplexapi) → GEO (geolive) — teeno ek hi
+     *  backend ke mirrors hain. Sab fail → channel ka tokenless catchup backup → error. */
+    private fun resolveWorker(url: String, tried: Set<String> = emptySet()) {
+        loading.visibility = View.VISIBLE
+        errorPanel.visibility = View.GONE
+        loadingText.text = "${ch.name} — fresh link le rahe hain…"
+        val cid = url.substringAfter("id=").substringBefore("&").trim()
+        val next = listOf(Channels.WORKER_PLUS, Channels.WORKER_INPLEX, Channels.WORKER_GEO)
+            .filter { it !in tried }
+        if (next.isEmpty() || cid.isEmpty()) {
+            val bak = ch.backup
+            if (bak.isNotEmpty()) {
+                ch = Channel(ch.id, ch.name, ch.logo, ch.category, bak, "",
+                    ch.headers, ch.license, emptyMap(),
+                    if (bak.contains(".m3u8")) "hls" else "mpd")
+                playingBackup = true
+                play(bak)
+            } else {
+                loading.visibility = View.GONE
+                errorPanel.visibility = View.VISIBLE
+                errorText.text = "${ch.name} nahi chal raha\nSab servers me try kar liya — thodi der baad dobara"
+                findViewById<View>(R.id.btnRetry).requestFocus()
+            }
+            return
+        }
+        val w = next.first()
+        App.inst.io.launch {
+            val resolved: Channel? = try {
+                val conn = URL("$w?id=$cid").openConnection() as HttpURLConnection
+                conn.connectTimeout = 12_000
+                conn.readTimeout = 12_000
+                conn.setRequestProperty("User-Agent", Channels.UA)
+                val t = conn.inputStream.bufferedReader().use { it.readText() }
+                val arr = JSONArray(t)
+                var r: Channel? = null
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val raw = o.optString("mpd_url").ifEmpty { o.optString("m3u8_url") }
+                        .ifEmpty { o.optString("url") }
+                    if (!raw.startsWith("http")) continue
+                    val headers = HashMap<String, String>()
+                    o.optString("cookie").takeIf { it.isNotEmpty() && it != "null" }?.let { headers["Cookie"] = it }
+                    if (raw.contains("jio.com") && headers.none { it.key.equals("User-Agent", true) })
+                        headers["User-Agent"] = Channels.JIO_UA
+                    val kid = o.optString("keyId").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+                    val key = o.optString("key").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+                    val lic = if (kid.isNotEmpty() && key.isNotEmpty()) "$kid:$key" else ""
+                    val mime = if (raw.contains(".m3u8")) "hls" else "mpd"
+                    r = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic, emptyMap(), mime)
+                    break
+                }
+                r
+            } catch (_: Throwable) { null }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (resolved != null) {
+                    ch = resolved
+                    play(resolved.url)
+                } else {
+                    resolveWorker(url, tried + w)
+                }
+            }
+        }
+    }
+
     private fun play(url: String) {
+        // v2.53 — worker URLs (?id=) pehle RESOLVE hote hain: fresh __hdnea__ cookie +
+        // clearkey JSON aata hai (PlusTV/InPlex/Drive-APK model), phir direct stream play.
+        if (url.contains("?id=") && url.contains("workers.dev")) {
+            resolveWorker(url)
+            return
+        }
         val c = ch
         loadingText.text = "${c.name} connect ho raha hai…"
         findViewById<TextView>(R.id.title).text = c.name
@@ -264,10 +339,10 @@ class LivePlayActivity : BaseActivity() {
         loadingText.text = "${ch.name} — dusre server me dhoond rahe hain…"
         loading.visibility = View.VISIBLE
         App.inst.io.launch {
-            // section-guard: TV channel sirf TV servers (0..3) me, IPTV channel sirf IPTV me dhoondo
+            // section-guard: TV channel sirf TV servers (0 until IPTV) me, IPTV channel sirf IPTV me
             val cur = section.coerceIn(0, Channels.SERVERS.lastIndex)
             val range = if (cur == Channels.IPTV_SERVER) intArrayOf(Channels.IPTV_SERVER)
-                        else intArrayOf(0, 1, 2, 3)
+                        else (0 until Channels.IPTV_SERVER).toIntArray()  // v2.53 — Live TV alag, IPTV me cross-search nahi
             var found: Channel? = null
             for (i in range) {
                 if (i == cur) continue

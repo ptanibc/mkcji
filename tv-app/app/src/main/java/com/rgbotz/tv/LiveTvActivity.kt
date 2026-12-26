@@ -75,9 +75,19 @@ class LServer(val name: String, val sources: List<String>)
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
-    const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
-    private const val CACHE_V = 2      // cache schema — badne par purane (dead-URL) caches skip
+    const val IPTV_SERVER = 1          // SERVERS index — IPTV tile isi ko seedha kholta hai
+    const val TV_SERVER_LAST = 0       // TV section ka last index (0..0 = Live TV); IPTV alag section hai
+    private const val CACHE_V = 3      // cache schema — badne par purane (dead-URL) caches skip
+
+    // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
+    // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,
+    // key}] — har call pe FRESH token (+PlusTV-jaisa). Teeno EK HI backend ke mirrors hain
+    // (probe: same response), isliye play-resolver (LivePlayActivity) sequence me try karta
+    // hai: PlusTV ka eliteapiyash primary, InPlex ka inplexapi + Drive APK ka geolive backup.
+    const val WORKER_PLUS = "https://eliteapiyash.streamxlive.workers.dev"
+    const val WORKER_INPLEX = "https://inplexapi.yashishere.workers.dev"
+    const val WORKER_GEO = "https://geolive.streamxlive.workers.dev"
+    const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio CDN ka known-good UA
 
     // v2.42 — JioTV LIVE channel list (reference JioTV+ Flutter app ka exact flow): har session
     // pe getMobileChannelList se fresh stream URLs aate hain (Jio ke naye Akamai token-auth
@@ -89,31 +99,20 @@ object Channels {
         "https://jiotv.data.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F"
     private const val JIO_KEYS_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv-keys-byid.json"
     private const val JIO_CATCHUP = "https://jiotv.catchup.cdn.jio.com"
-    // npoint 9db02f ka static snapshot (rctv-data) — API entries ke BACKUP URLs + npoint-only
-    // channels. Tokenless .mpd agar India me chalta hai to backup pe chalega, warna fresh/cross
-    // retry pe JioTV+/IPTV (sflex redirector) pakad lega.
-    private const val JIO_FALLBACK_URL = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json"
-    // v2.44 — PlusTV/InPlex APKs (Dec 22) ke do naye sources: geolive worker (25 ch, fresh
-    // __hdnea__ Akamai tokens har 6h rotate — "Dynamic DRM & cookie rotation") + naya npoint
-    // mirror (3564a6de = 9db02f ka cleaned copy, 28 dead URLs nulled). Worker entries
-    // cookie-backed hain — map() ka cookie→headers + keyId/key→license pehle se handled.
-    private const val GEO_LIVE_URL = "https://geolive.streamxlive.workers.dev/"
-    private const val JIO_NPOINT_NEW = "https://api.npoint.io/3564a6de494bfc2d5d00"
-    private const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio CDN ka known-good UA
+    // v2.53 — GEO_LIVE_URL (list-mode ab 400 "Give a Valid ID" deta hai — worker per-channel
+    // ho gaya), JIO_NPOINT_NEW (3564a6de) aur JIO_FALLBACK_URL (plustv-npoint snapshot) REMOVE
+    // — purana Live TV user ke 3 apps ke worker-model pe shift (WORKER_* Channels object me).
     private val jioKeysLock = Any()
     private var jioKeys: JSONObject? = null   // {channel_id|norm-naam: {license, name}}
 
     val SERVERS = listOf(
-        LServer("JioStar", listOf(
-            "https://lemajekaat1.streamxlive.workers.dev/",
-            "https://api.npoint.io/5122554ee81206923fa7",
-        )),
-        // +PlusTV LIVE (v2.42→v2.44): Jio getMobileChannelList (v3.0→v3.1) har session FRESH
-        // tokened URLs deta hai; PlusTV/InPlex APKs ke naye sources (v2.44) — geolive worker
-        // (25 ch, cookie/token-backed, har 6h rotate) + npoint 3564a6de mirror + purana static
-        // snapshot — backup URLs aur extra channels ke liye.
-        LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW, JIO_FALLBACK_URL)),
-        LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
+        // v2.53 — LIVE TV RESET (user: "Live tv ka bhi purana delete karke ye 3 karo add"):
+        // teeno APKs ka combined backend — JioTV+ Flutter (Drive APK) ka getMobileChannelList
+        // v3.0→v3.1 channel-list + PlusTV/InPlex/Geo stream workers (?id= → fresh cookie+key,
+        // resolver LivePlayActivity me). PURANE SAB REMOVE: JioStar tab (lemajekaat1 worker +
+        // npoint 5122554ee81206923fa7), +PlusTV npoints (3564a6de + plustv-npoint.json
+        // snapshot), JioTV+ tab (jiotv.json sflex redirectors), GEO_LIVE_URL-as-list.
+        LServer("Live TV", listOf(JIO_LIST_V30, JIO_LIST_V31)),
         LServer("IPTV", listOf(
             // v2.52 — USER DECISION: IPTV me PURANA SAB hata do, sirf ye 2 naye sflex
             // playlists rakho: (1) VZY — http://sflex.live/SFlex-Vzy/playlist.php
@@ -221,7 +220,7 @@ object Channels {
         val urls = server.sources
         val futures = urls.map { s ->
             fetchPool.submit(Callable<String> {
-                try { getText(s, if (s.contains("data.cdn.jio.com")) JIO_UA else UA) } catch (_: Throwable) { "" }
+                try { getText(s, if (s.contains("data.cdn.jio.com")) Channels.JIO_UA else UA) } catch (_: Throwable) { "" }
             })
         }
         val texts = ArrayList<Pair<String, String>>()
@@ -310,9 +309,17 @@ object Channels {
                 .firstOrNull { o.optString(it).startsWith("http") || o.optString(it).startsWith("/") }
                 ?.let { o.getString(it) } ?: ""
         }
-        if (raw.isEmpty()) return null
-        // Jio relative catchup path ("/bpk-tv/...") — reference app jaisa catchup base lagao
-        if (raw.startsWith("/")) raw = JIO_CATCHUP + raw
+        // v2.53 — PlusTV/InPlex/Drive-APK model: playback WORKER (?id=<jio_channel_id>) se —
+        // play-resolver (LivePlayActivity) har call pe fresh __hdnea__ cookie + clearkey
+        // laata hai (teeno user APKs ka exact backend). Relative /bpk-tv path (tokenless
+        // catchup) BACKUP ke roop me zinda rehta hai — resolver fail ho to wahi chalega.
+        val cid = o.optString("channel_id").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+        var bak = o.optString("url_backup").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+        if (raw.isEmpty() || raw.startsWith("/")) {
+            if (raw.startsWith("/")) bak = JIO_CATCHUP + raw
+            if (cid.isEmpty()) return null
+            raw = Channels.WORKER_PLUS + "?id=" + cid
+        }
         val headers = HashMap<String, String>()
         if (raw.contains('|')) { // pipe style: url|Cookie=...|User-Agent=...
             val parts = raw.split('|')
@@ -329,15 +336,16 @@ object Channels {
             for (k in hd.keys()) hd.optString(k).takeIf { it.isNotEmpty() && it != "null" }?.let { v -> headers[k.trim().lowercase()] = v }
         }
         val logo = o.optString("logo").takeIf { it.isNotEmpty() && it != "null" }
-            ?: o.optString("channel_logo").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-        val backup = o.optString("url_backup").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+            ?: o.optString("channel_logo").takeIf { it.isNotEmpty() && it != "null" }
+            ?: o.optString("channel_logo_url").takeIf { it.isNotEmpty() && it != "null" } ?: ""
         val mime = guessMime(raw)
-        // Jio live API items license nahi laate — CENC (.mpd) ke liye clearkey jiotv-keys-byid
-        // se (channel_id pehle, phir naam). HLS (.m3u8) pe clearkey galat hota — nahi lagta.
+        // Worker URLs (?id=) ka mime RESOLVE ke baad lagta hai (LivePlayActivity) — list-time
+        // pe "" rehta hai. Direct .mpd entries (backup/edge cases) ke liye clearkey
+        // jiotv-keys-byid se (channel_id pehle, phir naam).
         var license = buildLicense(o)
-        if (license.isEmpty() && mime == "mpd") license = jioKeyFor(o.optString("channel_id"), name)
-        return Channel(o.optString("id").ifEmpty { o.optString("channel_id") }, name, logo,
-            guessCategory(o, name), raw, backup, headers, license, emptyMap(), mime)
+        if (license.isEmpty() && mime == "mpd") license = jioKeyFor(cid, name)
+        return Channel(o.optString("id").ifEmpty { cid }, name, logo,
+            guessCategory(o, name), raw, bak, headers, license, emptyMap(), mime)
     }
 
     /** JioTV clearkey lookup (v2.42): jiotv-keys-byid.json — keys = channel_id + normalized naam.
