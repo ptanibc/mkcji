@@ -216,7 +216,7 @@ object Channels {
                             else -> text
                         }
                         parseM3U(filtered)
-                    } else parse(text).mapNotNull { map(it) }
+                    } else parse(text).mapNotNull { map(it, server.worker) }
                 } catch (_: Throwable) { emptyList<Channel>() }
             })
         }
