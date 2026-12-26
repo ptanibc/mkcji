@@ -342,7 +342,7 @@ class LivePlayActivity : BaseActivity() {
             // section-guard: TV channel sirf TV servers (0 until IPTV) me, IPTV channel sirf IPTV me
             val cur = section.coerceIn(0, Channels.SERVERS.lastIndex)
             val range = if (cur == Channels.IPTV_SERVER) intArrayOf(Channels.IPTV_SERVER)
-                        else (0 until Channels.IPTV_SERVER).toIntArray()  // v2.53 — Live TV alag, IPTV me cross-search nahi
+                        else IntArray(Channels.IPTV_SERVER) { it }  // v2.53 — Live TV alag, IPTV me cross-search nahi
             var found: Channel? = null
             for (i in range) {
                 if (i == cur) continue
