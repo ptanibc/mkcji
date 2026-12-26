@@ -57,6 +57,9 @@ class LivePlayActivity : BaseActivity() {
     private var crossRetried = false
     /** v2.57 — is play me kaunse stream-workers try ho chuke (auto server-switch ke liye). */
     private val triedW = mutableSetOf<String>()
+    /** v2.58 — path-verify reject kar de to bhi well-formed jawab (fresh cookie+keys) ko
+     *  last-resort rakho — tokenless backup se kahin behtar. */
+    private var lastResort: Channel? = null
     /** Kaunsa section: TV (0..3) ya IPTV (4) — retry isi section ke servers me dhoondhta hai. */
     private var section = 0
 
@@ -99,6 +102,7 @@ class LivePlayActivity : BaseActivity() {
         freshRetried = false
         crossRetried = false
         triedW.clear()
+        lastResort = null
         play(c.url)
     }
 
@@ -111,7 +115,9 @@ class LivePlayActivity : BaseActivity() {
      *  karta tha, ab sirf [..] hissa parse hota hai (Colors HD wala NO_LICENSE bug);
      *  (2) all_keys PEHLE (video+audio dono keys), warna ek key se doosri track fail;
      *  (3) key na mile to Channels.jioKeyFor (jiotv-keys-byid) se clearkey;
-     *  (4) returned path verify — galat channel play ho usse pehle pakdo. */
+     *  (4) path verify SIRF id-mismatch entries pe (v2.58 — worker BTS/MOB rotate karta
+     *  hai, strict verify sahi jawab reject kar raha tha); reject ho to candidate
+     *  last-resort me — sab workers khatam hone par tokenless backup se pehle wahi. */
     private fun resolveWorker(url: String) {
         loading.visibility = View.VISIBLE
         errorPanel.visibility = View.GONE
@@ -121,6 +127,14 @@ class LivePlayActivity : BaseActivity() {
         val next = (listOf(own) + listOf(Channels.WORKER_PLUS, Channels.WORKER_INPLEX, Channels.WORKER_GEO))
             .distinct().filter { it.isNotEmpty() && it !in triedW }
         if (next.isEmpty() || cid.isEmpty()) {
+            // v2.58 — sab workers khatam: PEHLE last-resort (fresh cookie+keys wala candidate,
+            // path-verify ne reject kiya tha) — tokenless backup Jio pe mara hua hai
+            lastResort?.let { lr ->
+                lastResort = null
+                ch = lr
+                play(lr.url)
+                return
+            }
             val bak = ch.backup
             if (bak.isNotEmpty()) {
                 ch = Channel(ch.id, ch.name, ch.logo, ch.category, bak, "",
@@ -150,12 +164,13 @@ class LivePlayActivity : BaseActivity() {
                 val arr = JSONArray(if (i >= 0 && j > i) t.substring(i, j + 1) else t)
                 // channel_id match wali entry pehle, warna pehli valid-url entry
                 var best: JSONObject? = null
+                var idMatch = false
                 for (k in 0 until arr.length()) {
                     val o = arr.optJSONObject(k) ?: continue
                     val hasUrl = o.optString("mpd_url").startsWith("http")
                         || o.optString("m3u8_url").startsWith("http") || o.optString("url").startsWith("http")
                     if (!hasUrl) continue
-                    if (o.optString("channel_id") == cid) { best = o; break }
+                    if (o.optString("channel_id") == cid) { best = o; idMatch = true; break }
                     if (best == null) best = o
                 }
                 var r: Channel? = null
@@ -163,7 +178,7 @@ class LivePlayActivity : BaseActivity() {
                 if (o != null) {
                     val raw = o.optString("mpd_url").ifEmpty { o.optString("m3u8_url") }
                         .ifEmpty { o.optString("url") }
-                    if (raw.startsWith("http") && workerPathOk(raw)) {
+                    if (raw.startsWith("http")) {
                         val headers = HashMap<String, String>()
                         o.optString("cookie").takeIf { it.isNotEmpty() && it != "null" }?.let { headers["Cookie"] = it }
                         if (raw.contains("jio.com") && headers.none { it.key.equals("User-Agent", true) })
@@ -177,7 +192,14 @@ class LivePlayActivity : BaseActivity() {
                             else if (kid.length == 32 && key.length == 32) "$kid:$key"
                             else Channels.jioKeyFor(ch.id, ch.name)
                         val mime = if (raw.contains(".m3u8")) "hls" else "mpd"
-                        r = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic, emptyMap(), mime)
+                        val cand = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic, emptyMap(), mime)
+                        // v2.58 FIX — id-match pe path-verify MAT lagao: worker ka backend
+                        // BTS/MOB variants me GHUMTA hai (subah Star_Bharat_HD_BTS, shaam ko
+                        // Star_Bharat_HD_MOB — same channel!) — v2.57 ka strict path-verify
+                        // sahi jawab bhi reject kar raha tha → channels nahi chal rahe the.
+                        // Verify ab sirf id-mismatch fallback entries pe.
+                        if (idMatch || workerPathOk(raw)) r = cand
+                        else if (lastResort == null) lastResort = cand
                     }
                 }
                 r
@@ -194,8 +216,9 @@ class LivePlayActivity : BaseActivity() {
         }
     }
 
-    /** v2.57 — worker ka returned /bpk-tv/<NAME>/ path isi channel ka hai? (id-drift guard:
-     *  galat channel play ho usse pehle hi pakdo — mismatch = resolve fail → agla worker) */
+    /** v2.58 — sirf id-MISMATCH entries pe: worker ka returned /bpk-tv/<NAME>/ path isi
+     *  channel ka hai? (id-space consistent hai — npoint=worker=Jio ids — isliye id-match
+     *  pe yeh check nahi chalta, warna BTS/MOB variant rotation false-reject karta hai) */
     private fun workerPathOk(streamUrl: String): Boolean {
         val wp = Regex("/bpk-tv/([^/]+)/").find(streamUrl)?.groupValues?.get(1) ?: return true
         val pn = pathBase(wp)
