@@ -115,50 +115,39 @@ object Channels {
         LServer("+PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, GEO_LIVE_URL, JIO_NPOINT_NEW, JIO_FALLBACK_URL)),
         LServer("JioTV+", listOf("https://raw.githubusercontent.com/ptanibc/rctv-data/main/jiotv.json")),
         LServer("IPTV", listOf(
-            // v2.50 — USER DECISION: IPTV me sirf 2 cheezein — (a) HD-STREAM app ke sources,
-            // (b) user ka uploaded "India-Free-Channels-Working" playlist. Baaki sab REMOVE.
+            // v2.52 — USER DECISION: IPTV me PURANA SAB hata do, sirf ye 2 naye sflex
+            // playlists rakho: (1) VZY — http://sflex.live/SFlex-Vzy/playlist.php
+            // (2) JioTV+ — http://sflex.live/Sflex-Jio/ZioTvPlus.php
             //
-            // (a) HD-STREAM app sources (v2.48/49 se, sab HK-probe verified):
-            // 1) allinonereborn2.online — JioTV proxy ~1235 ch: play-time pe 302 → Jio CDN
-            //    FRESH __hdnea__ token ke saath.
-            // 2) eliteyash worker — ~1255 Jio ch, direct __hdnea__-tokened .mpd.
-            // 3-4) Sony×2 — 45 ch, playlist.php har fetch pe naye hdnea tokens (3h window).
-            // 5) ppx-jiotv (v2.49) — 1304 Jio ch INLINE CLEARKEYS + UA + logos, fresh tokens.
-            "https://allinonereborn2.online/jiotv-m3u/jtv3889.m3u8",
-            "https://eliteyashm3u.mehengipadegi.workers.dev/",
-            "https://raw.githubusercontent.com/sportlive18/Sonyliv-Playlist-Autoupdate/main/sony.m3u",
-            "https://premiumplugx.com/sony2/playlist.php?m3u",
-            "https://premiumplugx.live/jiotv/playlist.php",
+            // DIRECT sflex URLs app me KAAM NAHI KARTE (probe-verified):
+            // - okhttp UA pe sflex 403 deta hai (app ka fetch okhttp hai)
+            // - VZY playlist FLAKY hai — 1 baar real content (74KB/131 ch), baaki hits pe
+            //   sirf 30-byte "Bholenath..." junk text
+            // Isliye dono playlists ki STABLE MIRRORS rctv-data pe host ki hain (same
+            // content, header comments ke saath). Stream URLs mirror ke andar waise hi
+            // sflex.live par hain (stable 300xxx paths), to playback direct sflex se hi hota hai.
             //
-            // v2.51 — USER ke 3 naye premiumplugx sources (sab HK-probe verified):
-            // 6) premiumplugx.net — 1275 ch PROXY-STYLE (stream?id=stable-id): token play-time
-            //    pe inject hota hai, playlist URLs KABHI expire nahi hote (allino2 jaisa).
-            //    guessMime() ab stream?id= ko mpd hint deta hai (ExoPlayer progressive-fail fix).
-            // 7) premiumplugx.live/stb/playlist.php — 1201 ch direct jiotvpllive .mpd
-            //    (STB variant; sample URLs 451 = India-geo CDN, GEO-OK).
-            // 8) stb.premiumplugx.net — 1160 ch proxy-style STB (stream?id=, 451 = GEO-OK;
-            //    kuch dead ids 404 dete hain — app live fetch pe fresh list leta hai).
-            "https://premiumplugx.net",
-            "https://premiumplugx.live/stb/playlist.php",
-            "https://stb.premiumplugx.net/",
+            // (1) VZY mirror — 131 ch: EXTENSION-LESS urls par #KODIPROP
+            //     manifest_type=mpd + #EXTVLCOPT http-user-agent hints hain, jo parser
+            //     (line ~474/422) mime + headers me parse karta hai ✓. Streams India-geo
+            //     (HK se 451 = GEO-OK class).
+            // (2) JioTV+ mirror — 1001 ch: stable manifest.mpd/.m3u8 paths + 884 INLINE
+            //     CLEARKEYS (#KODIPROP license_key — parser license me parse karta hai ✓).
+            //     Sample streams → 451 = GEO-OK (India me chalenge).
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/sflex-vzy.m3u",
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/sflex-jiotvplus.m3u",
             //
-            // (b) user ka India FREE channels playlist (v2.50): 737 ch — HK probe me 685
-            // ALIVE + 52 GEO-OK + 0 DEAD. 0 tokens (free CDN streams) — kabhi expire nahi
-            // hote. rctv-data pe hosted (india-free-channels.m3u), groups "09-INDIA-FREE | ...".
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/india-free-channels.m3u",
-            //
-            // v2.50 REMOVED from IPTV (user: "only keep that app and this playlist"):
-            // - JioTV live API (JIO_LIST_V30/V31, GEO_LIVE_URL, JIO_NPOINT_NEW) — Jio
-            //   playback JioStar section me waise hi chalta hai (sirf IPTV list se hata)
-            // - sflex jiotvplus + airtel (HK-unverifiable, HD-STREAM sources se overlap)
-            // - iptvorg-india snapshot (iska HK-verified subset hi ab user playlist me hai)
+            // v2.52 REMOVED from IPTV (user: "purana sab hata do"):
+            // - HD-STREAM 5 (allino2/eliteyash/Sony×2/ppx-jiotv) + ppx 3 (ppx.net/stb×2)
+            //   + India-FREE playlist — sab IPTV se out (India-FREE file rctv-data pe
+            //   hosted hai agar kabhi wapas chahiye)
             // History: hdstream-jio.json REMOVE (v2.47), vzy/starshare REMOVE (v2.48),
             // mxplayer REMOVE (v2.49), live-api/sflex/iptvorg REMOVE (v2.50),
-            // ppx.net + stb×2 ADD (v2.51 — user request).
+            // ppx 3 ADD (v2.51), sab REMOVE + sflex VZY/JioTV+ mirrors ADD (v2.52).
         )),
     )
 
-    // Sources parallel download hote hain (IPTV v2.51 se 9 lists — HD-STREAM 5 + ppx 3 + INDIA-FREE 1)
+    // Sources parallel download hote hain (IPTV v2.52 se sirf 2 lists — sflex VZY + JioTV+ mirrors)
     private val fetchPool = Executors.newFixedThreadPool(6)
 
     // Regex sirf EK BAAR compile hote hain (v2.39 se — v2.38 me har line pe naya Pattern banta tha)
