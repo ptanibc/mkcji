@@ -149,7 +149,8 @@ class LivePlayActivity : BaseActivity() {
                     val key = o.optString("key").takeIf { it.isNotEmpty() && it != "null" } ?: ""
                     val lic = if (kid.isNotEmpty() && key.isNotEmpty()) "$kid:$key" else ""
                     val mime = if (raw.contains(".m3u8")) "hls" else "mpd"
-                    r = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic, emptyMap(), mime)
+                    // worker key na de to list-time license (npoint clearkey) zinda rehta hai
+                    r = Channel(ch.id, ch.name, ch.logo, ch.category, raw, ch.backup, headers, lic.ifEmpty { ch.license }, emptyMap(), mime)
                     break
                 }
                 r

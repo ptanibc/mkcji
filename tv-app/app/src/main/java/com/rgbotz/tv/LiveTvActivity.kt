@@ -77,7 +77,7 @@ object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     const val IPTV_SERVER = 1          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 0       // TV section ka last index (0..0 = Live TV); IPTV alag section hai
-    private const val CACHE_V = 3      // cache schema — badne par purane (dead-URL) caches skip
+    private const val CACHE_V = 4      // cache schema — badne par purane (dead-URL) caches skip
 
     // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
     // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,
@@ -112,7 +112,14 @@ object Channels {
         // resolver LivePlayActivity me). PURANE SAB REMOVE: JioStar tab (lemajekaat1 worker +
         // npoint 5122554ee81206923fa7), +PlusTV npoints (3564a6de + plustv-npoint.json
         // snapshot), JioTV+ tab (jiotv.json sflex redirectors), GEO_LIVE_URL-as-list.
-        LServer("Live TV", listOf(JIO_LIST_V30, JIO_LIST_V31)),
+        // v2.54 — GLOBAL BACKUP wapas (v2.53 ka list-empty bug): Jio API geo/shape-fail par
+        // sirf geo sources bache the → list khali. plustv-npoint.json (942 ch, 890
+        // channel_id, rctv-data global CDN) ab backup source hai — map() in entries ko bhi
+        // worker-URL deta hai (fresh tokens), static tokenless URLs backup me rehte hain.
+        LServer("Live TV", listOf(
+            JIO_LIST_V30, JIO_LIST_V31,
+            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json",
+        )),
         LServer("IPTV", listOf(
             // v2.52 — USER DECISION: IPTV me PURANA SAB hata do, sirf ye 2 naye sflex
             // playlists rakho: (1) VZY — http://sflex.live/SFlex-Vzy/playlist.php
@@ -294,7 +301,8 @@ object Channels {
     }
 
     private fun map(o: JSONObject): Channel? {
-        val name = o.optString("name").ifEmpty { o.optString("channel_name") }.trim()
+        val name = o.optString("name").ifEmpty { o.optString("channel_name") }
+            .ifEmpty { o.optString("channelName") }.trim()
         if (name.isEmpty() || name.equals("null", true)) return null
         var raw = listOf("mpd_url", "m3u8_url", "url", "channel_url", "link", "stream_url",
                 "play_url", "channelUrl", "streamUrl", "playUrl", "m3u8Url", "mpdUrl")
@@ -309,16 +317,27 @@ object Channels {
                 .firstOrNull { o.optString(it).startsWith("http") || o.optString(it).startsWith("/") }
                 ?.let { o.getString(it) } ?: ""
         }
-        // v2.53 — PlusTV/InPlex/Drive-APK model: playback WORKER (?id=<jio_channel_id>) se —
-        // play-resolver (LivePlayActivity) har call pe fresh __hdnea__ cookie + clearkey
-        // laata hai (teeno user APKs ka exact backend). Relative /bpk-tv path (tokenless
-        // catchup) BACKUP ke roop me zinda rehta hai — resolver fail ho to wahi chalega.
-        val cid = o.optString("channel_id").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+        // v2.53/v2.54 — PlusTV/InPlex/Drive-APK model: playback WORKER (?id=<jio_channel_id>)
+        // se — play-resolver (LivePlayActivity) har call pe fresh __hdnea__ cookie + clearkey
+        // laata hai. Original URL (full-https ya relative /bpk-tv catchup) BACKUP ke roop me
+        // zinda rehta hai — resolver fail ho to wahi chalega.
+        // v2.54 FIX: Jio API v3.0/v3.1 ke fields MIXED hain — snake (channel_id) + camel
+        // (channelId) dono (Drive-APK Flutter strings me dono mile). v2.53 sirf snake padhta
+        // tha → cid khali → map() null → POORI LIST EMPTY. Ab dono styles + cid ho to HAR
+        // entry (backup-npoint entries bhi) worker-URL pe jati hai (fresh tokens).
+        val cid = o.optString("channel_id").takeIf { it.isNotEmpty() && it != "null" }
+            ?: o.optString("channelId").takeIf { it.isNotEmpty() && it != "null" } ?: ""
         var bak = o.optString("url_backup").takeIf { it.isNotEmpty() && it != "null" } ?: ""
-        if (raw.isEmpty() || raw.startsWith("/")) {
-            if (raw.startsWith("/")) bak = JIO_CATCHUP + raw
-            if (cid.isEmpty()) return null
+        if (cid.isNotEmpty()) {
+            if (raw.isEmpty() || raw.startsWith("/")) {
+                if (raw.startsWith("/")) bak = JIO_CATCHUP + raw
+            } else {
+                bak = raw   // npoint/static entries ka tokenless URL backup bana
+            }
             raw = Channels.WORKER_PLUS + "?id=" + cid
+        } else if (raw.isEmpty() || raw.startsWith("/")) {
+            if (raw.startsWith("/")) raw = JIO_CATCHUP + raw
+            else return null
         }
         val headers = HashMap<String, String>()
         if (raw.contains('|')) { // pipe style: url|Cookie=...|User-Agent=...
@@ -337,7 +356,10 @@ object Channels {
         }
         val logo = o.optString("logo").takeIf { it.isNotEmpty() && it != "null" }
             ?: o.optString("channel_logo").takeIf { it.isNotEmpty() && it != "null" }
-            ?: o.optString("channel_logo_url").takeIf { it.isNotEmpty() && it != "null" } ?: ""
+            ?: o.optString("channel_logo_url").takeIf { it.isNotEmpty() && it != "null" }
+            ?: o.optString("channelLogo").takeIf { it.isNotEmpty() && it != "null" }
+            ?: o.optString("channel_image").takeIf { it.isNotEmpty() && it != "null" }
+            ?: o.optString("channel_img").takeIf { it.isNotEmpty() && it != "null" } ?: ""
         val mime = guessMime(raw)
         // Worker URLs (?id=) ka mime RESOLVE ke baad lagta hai (LivePlayActivity) — list-time
         // pe "" rehta hai. Direct .mpd entries (backup/edge cases) ke liye clearkey
@@ -495,7 +517,7 @@ object Channels {
         return out
     }
 
-    private val CAT_FIELDS = listOf("group", "category", "cat", "channel_genre", "genre", "type", "language")
+    private val CAT_FIELDS = listOf("group", "category", "cat", "channel_genre", "genre", "type", "language", "categoryName")
 
     // Category regexes bhi ek baar compile (JSON sources ke channels pe guessCategory chalta hai)
     private val CAT_SPORTS = Regex("\\b(SPORTS?|CRICKET|FOOTBALL|ESPN|STARZPLAY|TENNIS|HOCKEY|KABADDI|TEN\\s?SPORTS?)\\b", RegexOption.IGNORE_CASE)
