@@ -45,6 +45,7 @@ class IptvGuide(
     private val onPlay: (Channel) -> Unit,
     private val onAdd: () -> Unit,
     private val onSearch: () -> Unit,
+    private val onRemove: () -> Unit,   // v2.61 — in-app playlist remove (TiviManage)
 ) {
     // ---- colors (TiviMate dark theme) ----
     private val cBg = Color.parseColor("#0E1218")
@@ -306,6 +307,9 @@ class IptvGuide(
         for ((g, n) in groups) sideCol.addView(sideRow(g, n, selGroup == g) { pick(g) })
         sideCol.addView(View(act), LinearLayout.LayoutParams(0, 0, 1f))
         sideCol.addView(sideRow("+  ADD PLAYLIST", -1, false, cYel) { onAdd() })
+        // v2.61 — in-app playlist remove (playlist ho tabhi dikhao)
+        if (Iptv.lists(act).isNotEmpty())
+            sideCol.addView(sideRow("✕  REMOVE PLAYLIST", -1, false, 0xFFE57373.toInt()) { onRemove() })
     }
 
     private fun favCount() = master.count { App.inst.prefs.tvFavs.contains(it.name.lowercase().trim()) }

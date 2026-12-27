@@ -38,6 +38,10 @@ object Iptv {
 
     private const val EPG_TTL = 6 * 3600_000L
 
+    /** Per-playlist fetch status (v2.61) — "✓ naam: 214" / "✗ naam: wajah". Fetch fail
+     *  par iptvEmpty() isi ko dikhati hai, taaki kharab URL samajh aaye. */
+    @Volatile var lastNote: String = ""
+
     // ---------------- playlists (prefs-backed) ----------------
 
     fun lists(ctx: Context): List<Pls> {
@@ -63,24 +67,33 @@ object Iptv {
 
     fun fetch(ctx: Context): List<Channel> {
         val pls = lists(ctx)
-        if (pls.isEmpty()) return emptyList()
+        if (pls.isEmpty()) { lastNote = ""; return emptyList() }
+        // v2.61 — har playlist apna future + status note (90s: bade Xtream lists bhi poore aayein)
         val futs = pls.map { pl ->
-            pool.submit(Callable<List<Channel>> {
+            pl to pool.submit(Callable<Pair<List<Channel>, String>> {
                 try {
                     // LServer(sources=[url]) → fetchStatic → M3U parse (headers/license/logos/mime)
-                    Channels.fetch(LServer(pl.name, listOf(pl.url))).map { ch ->
+                    val l = Channels.fetch(LServer(pl.name, listOf(pl.url))).map { ch ->
                         // Channel data-class nahi hai — seedha naya bana ke playlist tag lagao
                         Channel(ch.id, ch.name, ch.logo, ch.category, ch.url, ch.backup,
                             ch.headers, ch.license, ch.licenseHeaders, ch.mime, pl.name)
                     }
-                } catch (_: Throwable) { emptyList<Channel>() }
+                    l to ""
+                } catch (e: Throwable) { emptyList<Channel>() to (e.message ?: e.javaClass.simpleName) }
             })
         }
         val byName = LinkedHashMap<String, Channel>()
-        for (f in futs) try {
-            for (ch in f.get(30, TimeUnit.SECONDS))
-                byName.putIfAbsent(ch.name.lowercase().trim(), ch)
-        } catch (_: Throwable) {}
+        val notes = ArrayList<String>(pls.size)
+        for ((pl, f) in futs) try {
+            val (l, err) = f.get(90, TimeUnit.SECONDS)
+            if (err.isNotEmpty()) notes.add("✗ ${pl.name}: $err")
+            else if (l.isEmpty()) notes.add("✗ ${pl.name}: 0 channels — URL kholke check karo")
+            else notes.add("✓ ${pl.name}: ${l.size} channels")
+            for (ch in l) byName.putIfAbsent(ch.name.lowercase().trim(), ch)
+        } catch (e: Throwable) {
+            notes.add("✗ ${pl.name}: ${e.message ?: e.javaClass.simpleName}")
+        }
+        lastNote = notes.joinToString("\n")
         return byName.values.toList()
     }
 
@@ -149,7 +162,8 @@ object Iptv {
         return try {
             when {
                 cmd == "add" && rest.isNotEmpty() -> {
-                    val url = rest[0]
+                    // v2.61 — scheme missing ho to http:// lagao (warna lists() me silent-drop)
+                    val url = normUrl(rest[0])
                     val name = if (rest.size > 1) rest.drop(1).joinToString(" ") else suggestName(url)
                     addPl(ctx, cur, Pls(name, url, ""))
                     "✅ Playlist add: $name (${cur.size} playlists) — IPTV screen dobara kholo."
@@ -173,7 +187,7 @@ object Iptv {
                             cur.indexOfFirst { it.name.equals(rest.last(), true) }.takeIf { it >= 0 } ?: cur.size - 1
                         else cur.size - 1
                         val pl = cur[idx]
-                        cur[idx] = Pls(pl.name, pl.url, rest[0])
+                        cur[idx] = Pls(pl.name, pl.url, normUrl(rest[0]))
                         save(ctx, cur)
                         "✅ EPG set: ${pl.name} — IPTV screen dobara kholo."
                     }
@@ -213,6 +227,9 @@ object Iptv {
 
     private fun suggestName(url: String) =
         Regex("://([^/:]+)").find(url)?.groupValues?.get(1)?.take(24) ?: "Playlist"
+
+    /** "host/get.m3u" → "http://host/get.m3u" — bina scheme ke playlists() me silent-drop hota tha. */
+    private fun normUrl(u: String) = u.trim().let { if (it.startsWith("http", true)) it else "http://$it" }
 
     // ---------------- EPG (XMLTV) — card pe "ab chal raha" ----------------
 

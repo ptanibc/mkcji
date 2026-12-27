@@ -195,7 +195,8 @@ object Channels {
         val futures = server.sources.map { s ->
             fetchPool.submit(Callable<List<Channel>> {
                 try {
-                    val text = getText(s, UA)
+                    // v2.61 — 30s: bade/dynamic M3U generators (playlist.php) 12s me nahi aate the
+                    val text = getText(s, UA, 30_000)
                     // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
                     if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
                         // India-only filters: iptv-org = tvg-id country, StarShare = group allow-list
@@ -673,7 +674,7 @@ class LiveTvActivity : BaseActivity() {
         // v2.60 — TiviMate EPG guide (IPTV ka poora UI: sidebar + preview + timeline grid)
         guideBox = findViewById(R.id.guideBox)
         if (isIptv) {
-            guide = IptvGuide(this, { ch -> playFromGuide(ch) }, { addDialog() }, { guideSearchDialog() })
+            guide = IptvGuide(this, { ch -> playFromGuide(ch) }, { addDialog() }, { guideSearchDialog() }, { removeDialog() })
             guideBox.addView(guide!!.view())
         }
         applySectionUI(isIptv)
@@ -725,8 +726,15 @@ class LiveTvActivity : BaseActivity() {
                     afterData()
                     if (isIptv) guideBox.visibility = View.VISIBLE
                     if (!search.hasFocus() && !isIptv) grid.post { grid.getChildAt(0)?.requestFocus() }
-                } else if (all.isEmpty()) {
+                } else if (all.isEmpty() || (isIptv && Iptv.lists(this@LiveTvActivity).isEmpty())) {
                     if (isIptv) {
+                        // v2.61 — playlists remove ho gayi to stale channels bhi hatao (warna purani
+                        // list dikh_te rahegi aur lagta hai remove fail hua)
+                        if (Iptv.lists(this@LiveTvActivity).isEmpty() && iptvMaster.isNotEmpty()) {
+                            iptvMaster = emptyList()
+                            all = emptyList()
+                            afterData()
+                        }
                         guideBox.visibility = View.GONE   // playlist nahi / fetch fail — instructions dikhao
                         iptvEmpty()
                     } else {
@@ -948,7 +956,12 @@ class LiveTvActivity : BaseActivity() {
                 "2) ya bot ko DM bhejo: /iptv add <m3u-url>\n" +
                 "    Xtream: /iptv xtream <host> <user> <pass>\n" +
                 "    EPG: /iptv epg <xmltv-url>   ·   List: /iptv list"
-        else "Playlist fetch nahi hui — internet check karke dobara try karo"
+        else {
+            // v2.61 — wajah bhi dikhaao (Iptv.lastNote: per-playlist ✓/✗ status)
+            val note = Iptv.lastNote
+            if (note.isEmpty()) "Playlist fetch nahi hui — internet check karke dobara try karo"
+            else "Playlist fetch fail ($n playlists):\n$note\n\nRETRY dabao, ya '✕ REMOVE PLAYLIST' se kharab URL hatao"
+        }
         btnRetry.text = if (n == 0) "+  ADD PLAYLIST" else "RETRY"
         btnRetry.visibility = View.VISIBLE
         emptyBox.visibility = View.VISIBLE
@@ -994,6 +1007,9 @@ class LiveTvActivity : BaseActivity() {
         }
         box.addView(row("M3U playlist") { urlDialog() })
         box.addView(row("Xtream Codes") { xtreamDialog() })
+        // v2.61 — in-app REMOVE (pehle sirf bot DM /iptv del se hota tha)
+        val nPls = Iptv.lists(this).size
+        if (nPls > 0) box.addView(row("Remove playlist", "$nPls playlist${if (nPls > 1) "s" else ""} added — ek click me hatao") { removeDialog() })
         box.addView(row("Use your phone or computer", "Type the details there instead of with the remote") { dmHelpDialog() })
         android.app.AlertDialog.Builder(this)
             .setView(box)
@@ -1030,6 +1046,33 @@ class LiveTvActivity : BaseActivity() {
             .setView(box)
             .setPositiveButton("ADD") { _, _ ->
                 handleAddInput("/iptv xtream ${host.text} ${user.text} ${pass.text}")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** v2.61 — in-app playlist REMOVE: list → confirm → /iptv del (toast + reload handleAddInput se). */
+    private fun removeDialog() {
+        val pls = Iptv.lists(this)
+        if (pls.isEmpty()) {
+            android.widget.Toast.makeText(this, "Koi playlist nahi — pehle + ADD PLAYLIST se add karo", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = pls.map { it.name }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Remove playlist")
+            .setItems(names) { _, which ->
+                val nm = names[which]
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Remove \"$nm\"?")
+                    .setMessage("Is playlist ke saare channels IPTV se hat jayenge.")
+                    .setPositiveButton("REMOVE") { _, _ ->
+                        // selected tag isi playlist ka ho to clear (warna chips/filter stale)
+                        if (App.inst.prefs.iptvTag.equals(nm, true)) App.inst.prefs.iptvTag = ""
+                        handleAddInput("/iptv del $nm")
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
             }
             .setNegativeButton("Cancel", null)
             .show()
