@@ -253,6 +253,24 @@ object Iptv {
         return "${ch.category}  •  $p"
     }
 
+    // v2.60 — TiviMate EPG guide ke liye public accessors
+
+    /** EPG data loaded hai? (kisi playlist ka xmltv set + fetch ho chuka) */
+    fun hasEpg(): Boolean = synchronized(epgLock) { epg.isNotEmpty() }
+
+    /** Channel ke programmes (sorted). */
+    fun programs(ch: Channel): List<IptvProg> {
+        val key = if (ch.id.isNotEmpty()) normKey(ch.id) else ""
+        val l = synchronized(epgLock) {
+            (if (key.isNotEmpty()) epg[key] else null) ?: epg[normKey(ch.name)]
+        } ?: return emptyList()
+        return synchronized(l) { l.toList() }
+    }
+
+    fun programAt(ch: Channel, t: Long): IptvProg? = programs(ch).firstOrNull { it.st <= t && t < it.en }
+
+    fun programNext(ch: Channel, t: Long): IptvProg? = programs(ch).firstOrNull { it.st >= t }
+
     private fun now(ch: Channel): String? {
         val key = if (ch.id.isNotEmpty()) normKey(ch.id) else ""
         val l = synchronized(epgLock) {
@@ -316,7 +334,10 @@ object Iptv {
         return cal.timeInMillis - (if (tz[0] == '-') -off else off)
     }
 
-    private fun hm(t: Long) = SimpleDateFormat("HH:mm", Locale.US).format(Date(t))
+    /** "19:30" style time (player meta bhi use karta hai — v2.60). */
+    fun fmtHM(t: Long) = SimpleDateFormat("HH:mm", Locale.US).format(Date(t))
+
+    private fun hm(t: Long) = fmtHM(t)
 
     private fun normKey(s: String) = s.lowercase().trim().replace(Regex("[^a-z0-9]"), "")
 

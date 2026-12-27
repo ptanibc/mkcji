@@ -252,6 +252,15 @@ class LivePlayActivity : BaseActivity() {
             append("Channel ${index + 1}/${queue.size}")
             if (c.category.isNotEmpty()) append(" · ").append(c.category)
             if (playingBackup) append(" · backup stream")
+            // v2.60 — TiviMate player parity: IPTV channel pe EPG "ab chal raha" + next
+            if (section == Channels.IPTV_SERVER) {
+                val now = System.currentTimeMillis()
+                Iptv.programAt(c, now)?.let { p ->
+                    append("\n▶ ").append(Iptv.fmtHM(p.st)).append("–").append(Iptv.fmtHM(p.en))
+                        .append("  ").append(p.t.take(50))
+                    Iptv.programNext(c, p.en)?.let { n -> append("\nNext: ").append(Iptv.fmtHM(n.st)).append("  ").append(n.t.take(40)) }
+                }
+            }
         }
         player?.release()
         val rf = DefaultRenderersFactory(this)

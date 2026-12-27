@@ -16,6 +16,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -636,6 +637,9 @@ class LiveTvActivity : BaseActivity() {
     private var cur = 0
     // v2.59 — IPTV TiviMate-style: saare playlists ke channels (tag = playlist name)
     private var iptvMaster: List<Channel> = emptyList()
+    // v2.60 — TiviMate EPG guide (IPTV screen ka poora UI)
+    private lateinit var guideBox: FrameLayout
+    private var guide: IptvGuide? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -666,20 +670,37 @@ class LiveTvActivity : BaseActivity() {
         cur = if (intent.hasExtra("server")) intent.getIntExtra("server", 0).coerceIn(0, Channels.SERVERS.lastIndex)
               else App.inst.prefs.tvServer.coerceIn(0, Channels.TV_SERVER_LAST)
         val isIptv = cur == Channels.IPTV_SERVER
+        // v2.60 — TiviMate EPG guide (IPTV ka poora UI: sidebar + preview + timeline grid)
+        guideBox = findViewById(R.id.guideBox)
+        if (isIptv) {
+            guide = IptvGuide(this, { ch -> playFromGuide(ch) }, { addDialog() }, { guideSearchDialog() })
+            guideBox.addView(guide!!.view())
+        }
+        applySectionUI(isIptv)
         // v2.59 — IPTV (TiviMate-style): playlist na ho to purana cache bhi NA dikhao
         // (purane removed channels) — fresh reload + empty-state instructions
-        if (isIptv) Iptv.onEpg = { cards?.notifyDataSetChanged() }   // EPG aate hi cards refresh
+        if (isIptv) Iptv.onEpg = { cards?.notifyDataSetChanged(); guide?.refreshEpg() }   // EPG aate hi refresh
         val cached = if (isIptv && Iptv.lists(this).isEmpty()) emptyList() else Channels.loadCache(this, cur)
         if (isIptv) iptvMaster = cached
         if (cached.isNotEmpty()) {
             all = if (isIptv) iptvFilter() else cached
             afterData()
-            grid.post { grid.getChildAt(0)?.requestFocus() }
+            if (!isIptv) grid.post { grid.getChildAt(0)?.requestFocus() }
         } else {
             loading.visibility = View.VISIBLE
             buildServerRow()
         }
         reload()
+    }
+
+    /** v2.60 — TV tabs = purana grid UI; IPTV = TiviMate guide full-screen. */
+    private fun applySectionUI(isIptv: Boolean) {
+        val tvViews = if (isIptv) View.GONE else View.VISIBLE
+        grid.visibility = tvViews
+        serverRow.visibility = tvViews
+        chipsRow.visibility = tvViews
+        // guideBox: IPTV me dikhao (playlist na ho to reload/iptvEmpty GONE kar dete hain)
+        if (isIptv) guideBox.visibility = View.VISIBLE else guideBox.visibility = View.GONE
     }
 
     private fun reload() {
@@ -702,9 +723,13 @@ class LiveTvActivity : BaseActivity() {
                     if (isIptv) iptvMaster = list
                     all = if (isIptv) iptvFilter() else list
                     afterData()
-                    if (!search.hasFocus()) grid.post { grid.getChildAt(0)?.requestFocus() }
+                    if (isIptv) guideBox.visibility = View.VISIBLE
+                    if (!search.hasFocus() && !isIptv) grid.post { grid.getChildAt(0)?.requestFocus() }
                 } else if (all.isEmpty()) {
-                    if (isIptv) iptvEmpty() else {
+                    if (isIptv) {
+                        guideBox.visibility = View.GONE   // playlist nahi / fetch fail — instructions dikhao
+                        iptvEmpty()
+                    } else {
                         empty.text = "Channel list nahi aayi — internet check karke dobara try karo"
                         btnRetry.visibility = View.VISIBLE
                         emptyBox.visibility = View.VISIBLE
@@ -718,6 +743,7 @@ class LiveTvActivity : BaseActivity() {
     private fun afterData() {
         buildServerRow()
         buildChips()
+        if (cur == Channels.IPTV_SERVER && guide != null) guide!!.setData(iptvMaster)   // v2.60 guide refresh
         applyFilter()
     }
 
@@ -866,6 +892,12 @@ class LiveTvActivity : BaseActivity() {
     }
 
     private fun applyFilter() {
+        // v2.60 — IPTV: guide apna sidebar/search filter khud chalata hai (grid ops skip)
+        if (cur == Channels.IPTV_SERVER) {
+            guide?.search(search.text.toString())
+            sub.text = "${guide?.currentList()?.size ?: 0} channels · IPTV (TiviMate guide)"
+            return
+        }
         val q = search.text.toString().trim().lowercase()
         val list = when {
             q.isNotEmpty() -> all.filter { it.name.lowercase().contains(q) }
@@ -923,36 +955,144 @@ class LiveTvActivity : BaseActivity() {
         btnRetry.requestFocus()
     }
 
-    /** TiviMate ka "Add playlist" — remote-friendly dialog (TV keyboard se type ho jata hai). */
+    /** v2.60 — TiviMate ka "Playlist type" dialog (screenshot parity): M3U / Xtream /
+     *  Use your phone or computer (bot DM). */
     private fun addDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+        val title = TextView(this)
+        title.text = "Playlist type"
+        title.textSize = 20f
+        title.setTypeface(title.typeface, Typeface.BOLD)
+        Fonts.apply(title)
+        title.setTextColor(0xFFFFFFFF.toInt())
+        box.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
+        fun row(main: String, sub: String? = null, onClick: () -> Unit): View {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                isFocusable = true; isClickable = true
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            val t = TextView(this)
+            t.text = main
+            t.textSize = 16f
+            t.setTypeface(t.typeface, Typeface.BOLD)
+            Fonts.apply(t)
+            t.setTextColor(0xFFFFFFFF.toInt())
+            r.addView(t)
+            sub?.let {
+                val s = TextView(this)
+                s.text = it
+                s.textSize = 12f
+                Fonts.apply(s)
+                s.setTextColor(0x88FFFFFF.toInt())
+                r.addView(s)
+            }
+            r.setOnFocusChangeListener { v, f -> v.setBackgroundColor(if (f) 0x33FFFFFF else 0x00000000) }
+            r.setOnClickListener { onClick() }
+            return r
+        }
+        box.addView(row("M3U playlist") { urlDialog() })
+        box.addView(row("Xtream Codes") { xtreamDialog() })
+        box.addView(row("Use your phone or computer", "Type the details there instead of with the remote") { dmHelpDialog() })
+        android.app.AlertDialog.Builder(this)
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** M3U URL input (Playlist type → M3U playlist). */
+    private fun urlDialog() {
         val et = EditText(this)
-        et.hint = "http://.../playlist.m3u   YA   host user pass"
+        et.hint = "http://host/playlist.m3u  [naam]"
         et.setSingleLine(true)
         android.app.AlertDialog.Builder(this)
-            .setTitle("IPTV — playlist add (TiviMate-style)")
-            .setMessage("M3U URL ya Xtream: <host> <user> <pass> [naam]\n(Aur ek tariqa: bot ko DM — /iptv add <url>)")
+            .setTitle("M3U playlist")
             .setView(et)
+            .setPositiveButton("ADD") { _, _ -> handleAddInput("/iptv add ${et.text.toString().trim()}") }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Xtream Codes input (Playlist type → Xtream Codes): host/user/pass. */
+    private fun xtreamDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        fun f(hint: String): EditText = EditText(this).apply {
+            this.hint = hint
+            setSingleLine(true)
+            box.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        val host = f("Server URL (http://host:port)")
+        val user = f("Username")
+        val pass = f("Password")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Xtream Codes")
+            .setView(box)
             .setPositiveButton("ADD") { _, _ ->
-                val t = et.text.toString().trim()
-                if (t.isNotEmpty()) {
-                    loading.visibility = View.VISIBLE
-                    App.inst.io.launch {
-                        val reply = Iptv.handle(this@LiveTvActivity, t)
-                        runOnUiThread {
-                            android.widget.Toast.makeText(this@LiveTvActivity, reply, android.widget.Toast.LENGTH_LONG).show()
-                            reload()
-                        }
-                    }
-                }
+                handleAddInput("/iptv xtream ${host.text} ${user.text} ${pass.text}")
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    /** "Use your phone or computer" — bot DM par commands (TiviMate dialog ka 4th option). */
+    private fun dmHelpDialog() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Use your phone or computer")
+            .setMessage("Bot ko DM bhejo (yahi remote ki jagah type ho jata hai):\n\n" +
+                "/iptv add <m3u-url>\n/iptv xtream <host> <user> <pass>\n/iptv epg <xmltv-url>\n/iptv list\n/iptv del <naam>\n\n" +
+                "Command bhejne ke baad IPTV screen dobara kholo — playlist auto aa jayegi.")
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    /** Dono dialogs ka common: command chalao + toast + reload. */
+    private fun handleAddInput(cmd: String) {
+        // khali/malformed input → Iptv.handle help text toast karega (guard ki zarurat nahi)
+        loading.visibility = View.VISIBLE
+        App.inst.io.launch {
+            val reply = Iptv.handle(this@LiveTvActivity, cmd)
+            runOnUiThread {
+                android.widget.Toast.makeText(this@LiveTvActivity, reply, android.widget.Toast.LENGTH_LONG).show()
+                reload()
+            }
+        }
     }
 
     private fun open(list: List<Channel>, index: Int) {
         LivePlayActivity.queue = list
         // section bhi bhejo — player ka retry isi section ke servers me dhoondhta hai
         startActivity(Intent(this, LivePlayActivity::class.java).putExtra("index", index).putExtra("server", cur))
+    }
+
+    /** v2.60 — guide me row click → TiviMate player (guide ki filtered list ke saath). */
+    private fun playFromGuide(ch: Channel) {
+        val list = guide?.currentList() ?: return
+        val i = list.indexOfFirst { it.url == ch.url && it.name == ch.name }
+        if (i >= 0) open(list, i)
+    }
+
+    /** v2.60 — guide ka Search row: TV-keyboard dialog → guide filter. */
+    private fun guideSearchDialog() {
+        val et = EditText(this)
+        et.hint = "Channel ka naam…"
+        et.setSingleLine(true)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Channel dhundo")
+            .setView(et)
+            .setPositiveButton("Search") { _, _ -> guide?.search(et.text.toString()) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        guide?.pause()   // preview player release (TiviGuide)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        guide?.resume()
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {

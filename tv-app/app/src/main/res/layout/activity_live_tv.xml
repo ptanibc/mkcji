@@ -39,6 +39,8 @@
             </LinearLayout>
         </FrameLayout>
     </LinearLayout>
+    <!-- v2.60 — IPTV (TiviMate-style) EPG guide: full-screen overlay, TV grid ko replace karta hai -->
+    <FrameLayout android:id="@+id/guideBox" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone"/>
     <TextView android:id="@+id/footer" style="@style/T.Sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
         android:layout_marginBottom="5dp" android:gravity="center" android:text="Support &amp; Love ♥ Ravi" android:textSize="10sp" android:alpha="0.8"/>
 </FrameLayout>
