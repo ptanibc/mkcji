@@ -183,35 +183,53 @@ object Channels {
         return byName.values.toList()
     }
 
-    private fun getText(url: String, ua: String, timeoutMs: Int = 12_000): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
-        c.setRequestProperty("User-Agent", ua)
-        return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    /** v2.62 — redirects KHUD follow karo: HttpURLConnection http→https cross-protocol redirect
+     *  follow nahi karta (kaafi playlists isi se silently fail hoti thi), aur HTTP error body
+     *  reason me return karo (lastNote pe dikhega). */
+    fun getText(url: String, ua: String, timeoutMs: Int = 12_000): String {
+        var u = url
+        repeat(5) {
+            val c = URL(u).openConnection() as HttpURLConnection
+            c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("User-Agent", ua)
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrEmpty()) throw java.io.IOException("HTTP $code — redirect Location nahi mila")
+                u = if (loc.startsWith("http")) loc else java.net.URI(u).resolve(loc).toString()
+                return@repeat
+            }
+            if (code >= 400) {
+                val body = try { c.errorStream?.use { it.readBytes().toString(Charsets.UTF_8).take(90) } } catch (_: Throwable) { null }
+                c.disconnect()
+                throw java.io.IOException("HTTP $code" + if (body.isNullOrEmpty()) "" else " — $body")
+            }
+            return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        }
+        throw java.io.IOException("bahut saare redirects (5+)")
     }
 
-    /** Purane servers: har source apna future (M3U/JSON fetch() khud pehchan leta hai). */
+    /** Purane servers: har source apna future (M3U/JSON fetch() khud pehchan leta hai).
+     *  v2.62 — exception ab swallow nahi: Iptv.fetch ka lastNote user ko ASLI wajah dikhayega. */
     private fun fetchStatic(server: LServer): List<Channel> {
         val futures = server.sources.map { s ->
             fetchPool.submit(Callable<List<Channel>> {
-                try {
-                    // v2.61 — 30s: bade/dynamic M3U generators (playlist.php) 12s me nahi aate the
-                    val text = getText(s, UA, 30_000)
-                    // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
-                    if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
-                        // India-only filters: iptv-org = tvg-id country, StarShare = group allow-list
-                        // (Artl/Vzy apne aap Indian hain — filter ki zarurat nahi)
-                        val filtered = when {
-                            s.contains("iptv-org.github.io") -> indiaOnly(text)
-                            else -> text
-                        }
-                        parseM3U(filtered)
-                    } else parse(text).mapNotNull { map(it, server.worker) }
-                } catch (_: Throwable) { emptyList<Channel>() }
+                // 30s: bade/dynamic M3U generators (playlist.php) 12s me nahi aate the
+                val text = getText(s, UA, 30_000)
+                // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
+                if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
+                    // India-only filter sirf iptv-org pe (tvg-id country) — user playlists untouched
+                    val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text
+                    parseM3U(filtered)
+                } else parse(text).mapNotNull { map(it, server.worker) }
             })
         }
         val raw = ArrayList<Channel>()
-        for (f in futures) try { raw.addAll(f.get(25, TimeUnit.SECONDS)) } catch (_: Throwable) {}
+        for (f in futures) try { raw.addAll(f.get(60, TimeUnit.SECONDS)) } catch (e: Throwable) {
+            if (server.sources.size == 1) throw (e.cause ?: e)   // IPTV single-source: wajah upar jaye
+        }
         return raw
     }
 
@@ -632,6 +650,7 @@ class LiveTvActivity : BaseActivity() {
     private lateinit var emptyBox: View
     private lateinit var empty: TextView
     private lateinit var btnRetry: TextView
+    private lateinit var btnRemovePls: TextView
     private var cards: ChannelAdapter? = null
     private var all: List<Channel> = emptyList()
     private var cat = "All"
@@ -654,6 +673,8 @@ class LiveTvActivity : BaseActivity() {
         emptyBox = findViewById(R.id.emptyBox)
         empty = findViewById(R.id.empty)
         btnRetry = findViewById(R.id.btnRetry)
+        btnRemovePls = findViewById(R.id.btnRemovePls)
+        btnRemovePls.setOnClickListener { removeDialog() }
         grid.itemAnimator = null
         grid.layoutManager = GridLayoutManager(this, 5)
         cards = ChannelAdapter({ list, i -> open(list, i) }, { App.inst.prefs.tvFavs }, { ch -> toggleFav(ch) })
@@ -960,29 +981,55 @@ class LiveTvActivity : BaseActivity() {
             // v2.61 — wajah bhi dikhaao (Iptv.lastNote: per-playlist ✓/✗ status)
             val note = Iptv.lastNote
             if (note.isEmpty()) "Playlist fetch nahi hui — internet check karke dobara try karo"
-            else "Playlist fetch fail ($n playlists):\n$note\n\nRETRY dabao, ya '✕ REMOVE PLAYLIST' se kharab URL hatao"
+            else "Playlist fetch fail ($n playlists):\n$note\n\nNiche ✕ REMOVE PLAYLIST dabao — kharab/dead URL hatao, phir RETRY"
         }
         btnRetry.text = if (n == 0) "+  ADD PLAYLIST" else "RETRY"
         btnRetry.visibility = View.VISIBLE
+        // v2.62 — remove ka ASLI button (pehle sirf text me likha tha, option nahi tha)
+        btnRemovePls.visibility = if (n > 0) View.VISIBLE else View.GONE
         emptyBox.visibility = View.VISIBLE
         btnRetry.requestFocus()
     }
 
-    /** v2.60 — TiviMate ka "Playlist type" dialog (screenshot parity): M3U / Xtream /
-     *  Use your phone or computer (bot DM). */
+    /** v2.62 — TiviMate ka "Playlist type" dialog FULL parity (screenshot): dark full-width
+     *  bottom sheet — left: hamburger+plus icon + "Playlist type", middle: options
+     *  (M3U / Xtream / Stalker / Remove / Use-your-phone), right: Cancel. */
     private fun addDialog() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFF10151C.toInt())
+            setPadding(dp(34), dp(30), dp(34), dp(34))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        // ---- left: icon + title ----
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 4f)
+        }
+        left.addView(PlusListIcon(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(62), dp(62)).apply { marginEnd = dp(18) }
+        })
         val title = TextView(this)
         title.text = "Playlist type"
-        title.textSize = 20f
+        title.textSize = 24f
         title.setTypeface(title.typeface, Typeface.BOLD)
         Fonts.apply(title)
         title.setTextColor(0xFFFFFFFF.toInt())
-        box.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(14) })
-        fun row(main: String, sub: String? = null, onClick: () -> Unit): View {
+        left.addView(title)
+        root.addView(left)
+
+        // ---- middle: options ----
+        val mid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 5f)
+        }
+        fun opt(main: String, sub: String? = null, onClick: () -> Unit): View {
             val r = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setPadding(dp(8), dp(11), dp(8), dp(11))
                 isFocusable = true; isClickable = true
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
@@ -1005,16 +1052,59 @@ class LiveTvActivity : BaseActivity() {
             r.setOnClickListener { onClick() }
             return r
         }
-        box.addView(row("M3U playlist") { urlDialog() })
-        box.addView(row("Xtream Codes") { xtreamDialog() })
-        // v2.61 — in-app REMOVE (pehle sirf bot DM /iptv del se hota tha)
+        mid.addView(opt("M3U playlist") { dlg.dismiss(); urlDialog() })
+        mid.addView(opt("Xtream Codes") { dlg.dismiss(); xtreamDialog() })
+        // Stalker Portal — TiviMate dialog me dikhta hai; parser abhi nahi hai, honest toast
+        mid.addView(opt("Stalker Portal") {
+            android.widget.Toast.makeText(this, "Stalker Portal abhi support nahi — M3U ya Xtream use karo", android.widget.Toast.LENGTH_SHORT).show()
+        })
+        // v2.61 se — in-app REMOVE (pehle sirf bot DM /iptv del se hota tha)
         val nPls = Iptv.lists(this).size
-        if (nPls > 0) box.addView(row("Remove playlist", "$nPls playlist${if (nPls > 1) "s" else ""} added — ek click me hatao") { removeDialog() })
-        box.addView(row("Use your phone or computer", "Type the details there instead of with the remote") { dmHelpDialog() })
-        android.app.AlertDialog.Builder(this)
-            .setView(box)
-            .setNegativeButton("Cancel", null)
-            .show()
+        if (nPls > 0) mid.addView(opt("Remove playlist", "$nPls playlist${if (nPls > 1) "s" else ""} added") { dlg.dismiss(); removeDialog() })
+        mid.addView(opt("Use your phone or computer", "Type the details there instead of with the remote") { dlg.dismiss(); dmHelpDialog() })
+        root.addView(mid)
+
+        // ---- right: Cancel ----
+        val cancel = TextView(this)
+        cancel.text = "Cancel"
+        cancel.textSize = 16f
+        Fonts.apply(cancel)
+        cancel.setTextColor(0xFFAAAAAA.toInt())
+        cancel.gravity = Gravity.CENTER
+        cancel.isFocusable = true; cancel.isClickable = true
+        cancel.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2f)
+        cancel.setOnFocusChangeListener { v, f -> v.setBackgroundColor(if (f) 0x33FFFFFF else 0x00000000) }
+        cancel.setOnClickListener { dlg.dismiss() }
+        root.addView(cancel)
+
+        dlg.setContentView(root)
+        dlg.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0x00000000))
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setDimAmount(0.6f)
+        }
+        dlg.show()
+        mid.getChildAt(0)?.requestFocus()
+    }
+
+    /** TiviMate ka playlist-add icon (hamburger + plus) — custom draw, font-safe. */
+    private class PlusListIcon(context: android.content.Context) : android.view.View(context) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt(); style = android.graphics.Paint.Style.FILL
+        }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            val bar = h * 0.11f; val gap = h * 0.13f
+            var y = h * 0.06f
+            for (i in 0..2) {
+                c.drawRoundRect(android.graphics.RectF(0f, y, w * 0.68f, y + bar), bar, bar, paint)
+                y += bar + gap
+            }
+            val cx = w * 0.84f; val cy = h * 0.62f; val arm = h * 0.26f; val t = h * 0.10f
+            c.drawRoundRect(android.graphics.RectF(cx - arm, cy - t / 2, cx + arm, cy + t / 2), t / 2, t / 2, paint)
+            c.drawRoundRect(android.graphics.RectF(cx - t / 2, cy - arm, cx + t / 2, cy + arm), t / 2, t / 2, paint)
+        }
     }
 
     /** M3U URL input (Playlist type → M3U playlist). */

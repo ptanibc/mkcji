@@ -79,7 +79,7 @@ object Iptv {
                             ch.headers, ch.license, ch.licenseHeaders, ch.mime, pl.name)
                     }
                     l to ""
-                } catch (e: Throwable) { emptyList<Channel>() to (e.message ?: e.javaClass.simpleName) }
+                } catch (e: Throwable) { emptyList<Channel>() to why(e) }
             })
         }
         val byName = LinkedHashMap<String, Channel>()
@@ -87,7 +87,7 @@ object Iptv {
         for ((pl, f) in futs) try {
             val (l, err) = f.get(90, TimeUnit.SECONDS)
             if (err.isNotEmpty()) notes.add("✗ ${pl.name}: $err")
-            else if (l.isEmpty()) notes.add("✗ ${pl.name}: 0 channels — URL kholke check karo")
+            else if (l.isEmpty()) notes.add("✗ ${pl.name}: 0 channels — playlist khali/HTML/redirect hai (URL browser me kholke dekho)")
             else notes.add("✓ ${pl.name}: ${l.size} channels")
             for (ch in l) byName.putIfAbsent(ch.name.lowercase().trim(), ch)
         } catch (e: Throwable) {
@@ -371,10 +371,14 @@ object Iptv {
         } catch (_: Throwable) {}
     }
 
-    private fun getText(url: String, timeoutMs: Int): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000; c.readTimeout = timeoutMs
-        c.setRequestProperty("User-Agent", Channels.UA)
-        return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    /** v2.62 — Channels.getText hi use karo (redirect-following; EPG/Telegram dono covered). */
+    private fun getText(url: String, timeoutMs: Int): String =
+        Channels.getText(url, Channels.UA, timeoutMs)
+
+    /** Fetch error ka user-readable reason (lastNote pe dikhta hai). */
+    private fun why(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "DNS fail — domain resolve nahi hua (server dead ya ISP/DNS block)"
+        is java.net.SocketTimeoutException -> "timeout — server slow ya unreachable"
+        else -> (e.message ?: e.javaClass.simpleName).take(90)
     }
 }

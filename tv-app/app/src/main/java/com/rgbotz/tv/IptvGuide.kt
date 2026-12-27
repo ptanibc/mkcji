@@ -301,11 +301,20 @@ class IptvGuide(
     private fun buildSidebarRows() {
         if (!this::sideCol.isInitialized) return
         sideCol.removeAllViews()
-        sideCol.addView(sideRow("⌕  Search", -1, selGroup == "__search") { onSearch() })
-        sideCol.addView(sideRow("★ Favourites", favCount(), selGroup == "★ Favourites") { pick("★ Favourites") })
-        sideCol.addView(sideRow("All channels", master.size, selGroup == "All") { pick("All") })
-        for ((g, n) in groups) sideCol.addView(sideRow(g, n, selGroup == g) { pick(g) })
-        sideCol.addView(View(act), LinearLayout.LayoutParams(0, 0, 1f))
+        // v2.62 — badi playlist me groups se niche wale rows screen se kat jate the:
+        // main rows ab ScrollView me (TiviMate sidebar jaisa), +ADD/✕REMOVE niche PINNED
+        val scroll = android.widget.ScrollView(act).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(sideRow("⌕  Search", -1, selGroup == "__search") { onSearch() })
+        col.addView(sideRow("★ Favourites", favCount(), selGroup == "★ Favourites") { pick("★ Favourites") })
+        col.addView(sideRow("All channels", master.size, selGroup == "All") { pick("All") })
+        for ((g, n) in groups) col.addView(sideRow(g, n, selGroup == g) { pick(g) })
+        col.addView(View(act), LinearLayout.LayoutParams(0, 0, 1f))
+        scroll.addView(col)
+        sideCol.addView(scroll)
         sideCol.addView(sideRow("+  ADD PLAYLIST", -1, false, cYel) { onAdd() })
         // v2.61 — in-app playlist remove (playlist ho tabhi dikhao)
         if (Iptv.lists(act).isNotEmpty())
@@ -410,7 +419,8 @@ class IptvGuide(
             val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
             for ((w, title, real) in blocks(chans[i])) {
                 val b = TextView(act).apply {
-                    text = title
+                    // v2.62 — TiviMate parity: EPG na mile to khali block pe "No information"
+                    text = if (!real && w >= dp(84)) "No information" else title
                     textSize = 11f
                     setTextColor(if (real) cTxt else cDim)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
