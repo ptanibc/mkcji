@@ -3,6 +3,7 @@ package com.rgbotz.tv
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
@@ -67,7 +68,11 @@ object Iptv {
             pool.submit(Callable<List<Channel>> {
                 try {
                     // LServer(sources=[url]) → fetchStatic → M3U parse (headers/license/logos/mime)
-                    Channels.fetch(LServer(pl.name, listOf(pl.url))).map { it.copy(tag = pl.name) }
+                    Channels.fetch(LServer(pl.name, listOf(pl.url))).map { ch ->
+                        // Channel data-class nahi hai — seedha naya bana ke playlist tag lagao
+                        Channel(ch.id, ch.name, ch.logo, ch.category, ch.url, ch.backup,
+                            ch.headers, ch.license, ch.licenseHeaders, ch.mime, pl.name)
+                    }
                 } catch (_: Throwable) { emptyList<Channel>() }
             })
         }
