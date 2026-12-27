@@ -196,7 +196,6 @@ class IptvGuide(
         }
         hdr.addView(clock)
         headerScroll = HorizontalScrollView(act).apply {
-            horizontalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             setFillViewport(false)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
@@ -388,7 +387,6 @@ class IptvGuide(
     inner class ProgAdapter : RecyclerView.Adapter<ProgVH>() {
         override fun onCreateViewHolder(p: ViewGroup, t: Int): ProgVH {
             val hs = HorizontalScrollView(act).apply {
-                horizontalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
                 layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowPx)
                 setOnScrollChangeListener { _, x, _, _, _ ->
