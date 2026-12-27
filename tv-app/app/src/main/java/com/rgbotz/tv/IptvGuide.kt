@@ -240,8 +240,9 @@ class IptvGuide(
         })
         gridRow.addView(chList); gridRow.addView(progList)
         col.addView(gridRow)
-        root.addView(col)
-        return root
+        // v2.60a fix — sirf col return karo (root.addView(col) view() karta hai;
+        // yahan root return karte to root.addView(root) = view-tree CYCLE = StackOverflowError)
+        return col
     }
 
     // ---------------- data ----------------
