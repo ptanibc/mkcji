@@ -1,0 +1,337 @@
+package com.rgbotz.tv
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Ek EPG programme (XMLTV <programme>) — start/end epoch ms + title. */
+class IptvProg(val st: Long, val en: Long, val t: String)
+
+/**
+ * v2.59 — IPTV tile ab TiviMate-STYLE hai: RC TV ke apne koi channels NAHI (purane sab
+ * removed). User APNI playlists add karta hai (jaise TiviMate me Add playlist):
+ *  - In-app: LIVE TV → IPTV → "+ ADD" chip (M3U URL ya Xtream host/user/pass)
+ *  - Bot DM (TV pe typing mushkil isliye): /iptv add <m3u-url> | /iptv xtream <host> <user>
+ *    <pass> | /iptv epg <xmltv-url> | /iptv del <naam> | /iptv list | /iptv clear
+ * M3U/Xtream(get.php) parse Channels.parseM3U pipeline se hi (groups, logos, #KODIPROP
+ * headers/license sab) — playback LivePlayActivity ka existing IPTV path (section 4).
+ * EPG = XMLTV (xmltv_url): card pe "ab chal raha" (title + next) dikhta hai.
+ */
+object Iptv {
+    class Pls(val name: String, val url: String, val epg: String)
+
+    private const val EPG_TTL = 6 * 3600_000L
+
+    // ---------------- playlists (prefs-backed) ----------------
+
+    fun lists(ctx: Context): List<Pls> {
+        return try {
+            val a = JSONArray(App.inst.prefs.iptvPls)
+            (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val u = o.optString("url")
+                if (u.startsWith("http")) Pls(o.optString("name"), u, o.optString("epg", "")) else null
+            }
+        } catch (_: Throwable) { emptyList() }
+    }
+
+    private fun save(ctx: Context, list: List<Pls>) {
+        val a = JSONArray()
+        for (p in list) a.put(JSONObject().put("name", p.name).put("url", p.url).put("epg", p.epg))
+        App.inst.prefs.iptvPls = a.toString()
+    }
+
+    // ---------------- fetch — har playlist Channels.fetch/parseM3U pipeline se ----------------
+
+    private val pool = Executors.newFixedThreadPool(4)
+
+    fun fetch(ctx: Context): List<Channel> {
+        val pls = lists(ctx)
+        if (pls.isEmpty()) return emptyList()
+        val futs = pls.map { pl ->
+            pool.submit(Callable<List<Channel>> {
+                try {
+                    // LServer(sources=[url]) → fetchStatic → M3U parse (headers/license/logos/mime)
+                    Channels.fetch(LServer(pl.name, listOf(pl.url))).map { it.copy(tag = pl.name) }
+                } catch (_: Throwable) { emptyList<Channel>() }
+            })
+        }
+        val byName = LinkedHashMap<String, Channel>()
+        for (f in futs) try {
+            for (ch in f.get(30, TimeUnit.SECONDS))
+                byName.putIfAbsent(ch.name.lowercase().trim(), ch)
+        } catch (_: Throwable) {}
+        return byName.values.toList()
+    }
+
+    // ---------------- TG bot commands (getUpdates polling) ----------------
+
+    /** IPTV screen khulte hi: bot ke naye /iptv commands uthao. true = kuch add/del hua. */
+    fun pull(ctx: Context): Boolean {
+        val tok = Secrets.botToken()
+        if (tok.isEmpty()) return false
+        return try {
+            val off = App.inst.prefs.iptvUpdOffset
+            if (off == 0L) return skipBacklog(ctx, tok)   // purana history skip, fresh 24h chalega
+            val resp = JSONObject(getText("https://api.telegram.org/bot$tok/getUpdates?timeout=2&offset=$off", 9_000))
+            var maxId = off - 1
+            var changed = false
+            val arr = resp.optJSONArray("result") ?: JSONArray()
+            for (k in 0 until arr.length()) {
+                val o = arr.optJSONObject(k) ?: continue
+                maxId = maxOf(maxId, o.optLong("update_id", maxId))
+                val msg = o.optJSONObject("message") ?: continue
+                val chat = msg.optJSONObject("chat")?.optLong("id") ?: continue
+                val fromId = msg.optJSONObject("from")?.optLong("id") ?: chat
+                val admin = BuildConfig.TG_ADMIN_ID.toLongOrNull()
+                val grp = BuildConfig.TG_CHAT_ID.toLongOrNull()
+                // sirf admin (user khud) ya app ka apna chat — doosre logon ke commands nahi
+                if (admin != null && fromId != admin && chat != admin && chat != grp) continue
+                val text = msg.optString("text").trim()
+                if (!text.startsWith("/iptv", true)) continue
+                send(chat, handle(ctx, text))
+                changed = true
+            }
+            if (maxId >= off) App.inst.prefs.iptvUpdOffset = maxId + 1
+            changed
+        } catch (_: Throwable) { false }
+    }
+
+    /** Pehli baar: purana backlog (24h se purane) execute NA karo — offset unke aage badha do. */
+    private fun skipBacklog(ctx: Context, tok: String): Boolean {
+        var changed = false
+        try {
+            val resp = JSONObject(getText("https://api.telegram.org/bot$tok/getUpdates?timeout=0", 9_000))
+            val arr = resp.optJSONArray("result") ?: return false
+            var maxId = 0L
+            val cutoff = System.currentTimeMillis() / 1000 - 86_400
+            for (k in 0 until arr.length()) {
+                val o = arr.optJSONObject(k) ?: continue
+                maxId = maxOf(maxId, o.optLong("update_id", 0))
+                val msg = o.optJSONObject("message") ?: continue
+                if (msg.optLong("date", 0) < cutoff) continue
+                val chat = msg.optJSONObject("chat")?.optLong("id") ?: continue
+                val text = msg.optString("text").trim()
+                if (text.startsWith("/iptv", true)) { send(chat, handle(ctx, text)); changed = true }
+            }
+            if (maxId > 0) App.inst.prefs.iptvUpdOffset = maxId + 1
+        } catch (_: Throwable) {}
+        return changed
+    }
+
+    /** "/iptv ..." command YA add-dialog ka raw input — return = confirm/report message. */
+    fun handle(ctx: Context, raw: String): String {
+        val t = raw.trim().removePrefix("/iptv").removePrefix("/IPTV").trim()
+        val parts = t.split(Regex("\\s+"))
+        val cmd = parts.getOrNull(0)?.lowercase() ?: ""
+        val rest = parts.drop(1)
+        val cur = lists(ctx).toMutableList()
+        return try {
+            when {
+                cmd == "add" && rest.isNotEmpty() -> {
+                    val url = rest[0]
+                    val name = if (rest.size > 1) rest.drop(1).joinToString(" ") else suggestName(url)
+                    addPl(ctx, cur, Pls(name, url, ""))
+                    "✅ Playlist add: $name (${cur.size} playlists) — IPTV screen dobara kholo."
+                }
+                cmd == "xtream" && rest.size >= 3 -> {
+                    var host = rest[0]
+                    if (!host.startsWith("http")) host = "http://$host"
+                    val base = host.trimEnd('/')
+                    val u = rest[1]; val p = rest[2]
+                    val name = if (rest.size > 3) rest.drop(3).joinToString(" ") else suggestName(base)
+                    addPl(ctx, cur, Pls(name,
+                        "$base/get.php?username=$u&password=$p&type=m3u_plus&output=ts",
+                        "$base/xmltv.php?username=$u&password=$p"))
+                    "✅ Xtream add: $name — m3u + EPG (xmltv) dono set."
+                }
+                cmd == "epg" && rest.isNotEmpty() -> {
+                    if (cur.isEmpty()) "❌ Pehle playlist add karo (/iptv add)."
+                    else {
+                        // naam diya to usi playlist pe, warna LAST added pe
+                        val idx = if (rest.size >= 2)
+                            cur.indexOfFirst { it.name.equals(rest.last(), true) }.takeIf { it >= 0 } ?: cur.size - 1
+                        else cur.size - 1
+                        val pl = cur[idx]
+                        cur[idx] = Pls(pl.name, pl.url, rest[0])
+                        save(ctx, cur)
+                        "✅ EPG set: ${pl.name} — IPTV screen dobara kholo."
+                    }
+                }
+                cmd == "del" && rest.isNotEmpty() -> {
+                    val q = rest.joinToString(" ")
+                    val idx = q.toIntOrNull()?.let { n -> if (n in 1..cur.size) n - 1 else -1 }
+                        ?: cur.indexOfFirst { it.name.equals(q, true) }
+                    if (idx >= 0) {
+                        val nm = cur[idx].name; cur.removeAt(idx); save(ctx, cur)
+                        "✅ Deleted: $nm (${cur.size} bache)"
+                    } else "❌ Playlist nahi mili: $q — /iptv list se naam/number dekho"
+                }
+                cmd == "clear" -> { save(ctx, emptyList()); "✅ Sab playlists removed." }
+                cmd == "list" -> {
+                    if (cur.isEmpty()) "IPTV me koi playlist nahi.\n\nAdd: /iptv add <m3u-url>\nXtream: /iptv xtream <host> <user> <pass>\nEPG: /iptv epg <xmltv-url>"
+                    else cur.mapIndexed { i, p -> "${i + 1}. ${p.name}" + if (p.epg.isNotEmpty()) "  (epg ✓)" else "" }
+                        .joinToString("\n")
+                }
+                else -> {
+                    // bina /iptv ke: add-dialog se bare URL ya "host user pass" bhi aata hai
+                    if (t.startsWith("http")) handle(ctx, "/iptv add $t")
+                    else if (parts.size >= 3) handle(ctx, "/iptv xtream $t")
+                    "IPTV (TiviMate-style) commands:\n/iptv add <m3u-url> [naam]\n/iptv xtream <host> <user> <pass> [naam]\n/iptv epg <xmltv-url>\n/iptv del <naam|number>\n/iptv list\n/iptv clear"
+                }
+            }
+        } catch (e: Throwable) { "❌ Command fail: ${e.message ?: "error"}" }
+    }
+
+    private fun addPl(ctx: Context, cur: MutableList<Pls>, pl: Pls) {
+        var nm = pl.name
+        var i = 2
+        while (cur.any { it.name.equals(nm, true) }) { nm = "${pl.name} $i"; i++ }
+        cur.add(Pls(nm, pl.url, pl.epg))
+        save(ctx, cur)
+    }
+
+    private fun suggestName(url: String) =
+        Regex("://([^/:]+)").find(url)?.groupValues?.get(1)?.take(24) ?: "Playlist"
+
+    // ---------------- EPG (XMLTV) — card pe "ab chal raha" ----------------
+
+    private val epgLock = Any()
+    private var epg = HashMap<String, MutableList<IptvProg>>()   // key = normKey(tvg-id|channel)
+    private var epgTs = 0L
+    private val main = Handler(Looper.getMainLooper())
+
+    /** EPG aane ke baad cards refresh karna — LiveTvActivity set karta hai. */
+    var onEpg: (() -> Unit)? = null
+
+    /** Stale/empty ho to background me XMLTV fetch+parse (channels ke tvg-id/naam hi rakhta hai). */
+    fun epgEnsure(ctx: Context, channels: List<Channel>) {
+        val urls = lists(ctx).mapNotNull { it.epg.takeIf { e -> e.isNotEmpty() } }
+        if (urls.isEmpty()) return
+        if (System.currentTimeMillis() - epgTs < EPG_TTL && epg.isNotEmpty()) return
+        val want = HashSet<String>()
+        for (ch in channels) {
+            if (ch.id.isNotEmpty()) want.add(normKey(ch.id))
+            want.add(normKey(ch.name))
+        }
+        if (want.isEmpty()) return
+        App.inst.io.launch {
+            val m = HashMap<String, MutableList<IptvProg>>()
+            for (u in urls) {
+                val text = try { getText(u, 60_000) } catch (_: Throwable) { "" }
+                if (text.isNotEmpty()) parseEpg(text, want, m)
+            }
+            synchronized(epgLock) { epg = m; epgTs = System.currentTimeMillis() }
+            main.post { onEpg?.invoke() }
+        }
+    }
+
+    /** Card ka category line: group + "ab chal raha" (EPG mile to). TV channels untouched. */
+    fun cardCat(ch: Channel): String {
+        if (ch.tag.isEmpty()) return ch.category
+        val p = now(ch) ?: return ch.category
+        return "${ch.category}  •  $p"
+    }
+
+    private fun now(ch: Channel): String? {
+        val key = if (ch.id.isNotEmpty()) normKey(ch.id) else ""
+        val l = synchronized(epgLock) {
+            (if (key.isNotEmpty()) epg[key] else null) ?: epg[normKey(ch.name)]
+        } ?: return null
+        val n = System.currentTimeMillis()
+        val cur = l.firstOrNull { it.st <= n && n < it.en } ?: return null
+        val nx = l.firstOrNull { it.st >= cur.en }?.t
+        return "${hm(cur.st)} ${cur.t.take(44)}" + (nx?.let { "  ▸ ${it.take(26)}" } ?: "")
+    }
+
+    private fun parseEpg(text: String, want: Set<String>, out: HashMap<String, MutableList<IptvProg>>) {
+        try {
+            val xp = XmlPullParserFactory.newInstance().newPullParser()
+            xp.setInput(StringReader(text))
+            var ev = xp.eventType
+            var key = ""; var st = 0L; var en = 0L; var sb: StringBuilder? = null; var inT = false
+            while (ev != XmlPullParser.END_DOCUMENT) {
+                when (ev) {
+                    XmlPullParser.START_TAG -> when (xp.name) {
+                        "programme" -> {
+                            key = normKey(xp.getAttributeValue(null, "channel") ?: "")
+                            st = tvTime(xp.getAttributeValue(null, "start"))
+                            en = tvTime(xp.getAttributeValue(null, "stop"))
+                            sb = null; inT = false
+                        }
+                        "title" -> if (st > 0 && key.isNotEmpty()) { inT = true; sb = StringBuilder() }
+                    }
+                    XmlPullParser.TEXT -> if (inT) sb?.append(xp.text)
+                    XmlPullParser.END_TAG -> when (xp.name) {
+                        "title" -> inT = false
+                        "programme" -> {
+                            val t = sb?.toString()?.trim()
+                            if (!t.isNullOrEmpty() && en > st && want.contains(key)) {
+                                val l = out.getOrPut(key) { mutableListOf() }
+                                if (l.size < 200) l.add(IptvProg(st, en, t))
+                            }
+                            sb = null; inT = false
+                        }
+                    }
+                }
+                ev = xp.next()
+            }
+            for (l in out.values) l.sortBy { it.st }
+        } catch (_: Throwable) {}
+    }
+
+    /** "20261226150000 +0530" → epoch ms (timezone offset GMT se minus — UTC nikalna). */
+    private fun tvTime(s0: String?): Long {
+        val s = s0?.trim() ?: return 0
+        val m = Regex("^(\\d{4})(\\d{2})(\\d{2})(\\d{2})?(\\d{2})?(\\d{2})?\\s*([+-]\\d{4})?").find(s) ?: return 0
+        val y = m.groupValues[1].toInt(); val mo = m.groupValues[2].toInt(); val d = m.groupValues[3].toInt()
+        val hh = m.groupValues[4].takeIf { it.isNotEmpty() }?.toInt() ?: 0
+        val mm = m.groupValues[5].takeIf { it.isNotEmpty() }?.toInt() ?: 0
+        val ss = m.groupValues[6].takeIf { it.isNotEmpty() }?.toInt() ?: 0
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("GMT"), Locale.US)
+        cal.clear(); cal.set(y, mo - 1, d, hh, mm, ss)
+        val tz = m.groupValues[7]
+        if (tz.isEmpty()) return cal.timeInMillis
+        val off = (tz.substring(1, 3).toInt() * 3600 + tz.substring(3, 5).toInt() * 60) * 1000L
+        return cal.timeInMillis - (if (tz[0] == '-') -off else off)
+    }
+
+    private fun hm(t: Long) = SimpleDateFormat("HH:mm", Locale.US).format(Date(t))
+
+    private fun normKey(s: String) = s.lowercase().trim().replace(Regex("[^a-z0-9]"), "")
+
+    // ---------------- TG send + http ----------------
+
+    private fun send(chat: Long, text: String) {
+        try {
+            val tok = Secrets.botToken(); if (tok.isEmpty()) return
+            val c = URL("https://api.telegram.org/bot$tok/sendMessage").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.doOutput = true
+            val body = "chat_id=$chat&text=" + java.net.URLEncoder.encode(text, "UTF-8")
+            c.outputStream.use { it.write(body.toByteArray()) }
+            c.responseCode; c.disconnect()
+        } catch (_: Throwable) {}
+    }
+
+    private fun getText(url: String, timeoutMs: Int): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = timeoutMs
+        c.setRequestProperty("User-Agent", Channels.UA)
+        return c.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+}

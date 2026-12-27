@@ -31,7 +31,8 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** One live channel, exactly the data the JioStar+ app feeds its player. */
+/** One live channel, exactly the data the JioStar+ app feeds its player.
+ *  v2.59 — tag = IPTV playlist ka naam (TV channels pe "" — TiviMate-style playlist filter). */
 class Channel(
     val id: String,
     val name: String,
@@ -43,6 +44,7 @@ class Channel(
     val license: String,
     val licenseHeaders: Map<String, String> = emptyMap(),
     val mime: String = "",
+    val tag: String = "",
 )
 
 /** Ek live TV server: apni channel-list sources (JSON ya M3U — fetch khud pehchan leta hai).
@@ -53,7 +55,9 @@ class LServer(val name: String, val sources: List<String>, val worker: String = 
 /**
  * Live channel sources. 5 servers hain:
  *  - TV tile (server 0..3, chip-switch): JioStar, +PlusTV, InPlex+, JioTV+
- *  - IPTV tile (server 4, alag screen, switcher nahi): sflex 4 playlists + iptv-org 12 India lists
+ *  - IPTV tile (server 3, alag screen): v2.59 TiviMate-STYLE — user ki APNI playlists
+ *    (M3U/Xtream, in-app "+ ADD" ya bot DM /iptv commands) + XMLTV EPG. RC TV ke apne
+ *    IPTV channels ZERO — v2.52 ke sflex mirrors bhi removed (rctv-data pe hosted hain).
  *
  * Sources asli apps se nikale gaye hain (APKs ke andar ke config URLs):
  *  - ZioSTAR APK: lemajekaat1.streamxlive.workers.dev (naya worker; purana lemajekaat 404 dead) + npoint
@@ -79,7 +83,7 @@ object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
-    private const val CACHE_V = 6      // cache schema — badne par purane (dead-URL) caches skip
+    private const val CACHE_V = 7      // cache schema — badne par purane (dead-URL) caches skip
 
     // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
     // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,
@@ -131,37 +135,16 @@ object Channels {
         LServer("PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP)),
         LServer("InPlex", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP), Channels.WORKER_INPLEX),
         LServer("JioTV+", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP), Channels.WORKER_GEO),
-        LServer("IPTV", listOf(
-            // v2.52 — USER DECISION: IPTV me PURANA SAB hata do, sirf ye 2 naye sflex
-            // playlists rakho: (1) VZY — http://sflex.live/SFlex-Vzy/playlist.php
-            // (2) JioTV+ — http://sflex.live/Sflex-Jio/ZioTvPlus.php
-            //
-            // DIRECT sflex URLs app me KAAM NAHI KARTE (probe-verified):
-            // - okhttp UA pe sflex 403 deta hai (app ka fetch okhttp hai)
-            // - VZY playlist FLAKY hai — 1 baar real content (74KB/131 ch), baaki hits pe
-            //   sirf 30-byte "Bholenath..." junk text
-            // Isliye dono playlists ki STABLE MIRRORS rctv-data pe host ki hain (same
-            // content, header comments ke saath). Stream URLs mirror ke andar waise hi
-            // sflex.live par hain (stable 300xxx paths), to playback direct sflex se hi hota hai.
-            //
-            // (1) VZY mirror — 131 ch: EXTENSION-LESS urls par #KODIPROP
-            //     manifest_type=mpd + #EXTVLCOPT http-user-agent hints hain, jo parser
-            //     (line ~474/422) mime + headers me parse karta hai ✓. Streams India-geo
-            //     (HK se 451 = GEO-OK class).
-            // (2) JioTV+ mirror — 1001 ch: stable manifest.mpd/.m3u8 paths + 884 INLINE
-            //     CLEARKEYS (#KODIPROP license_key — parser license me parse karta hai ✓).
-            //     Sample streams → 451 = GEO-OK (India me chalenge).
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/sflex-vzy.m3u",
-            "https://raw.githubusercontent.com/ptanibc/rctv-data/main/sflex-jiotvplus.m3u",
-            //
-            // v2.52 REMOVED from IPTV (user: "purana sab hata do"):
-            // - HD-STREAM 5 (allino2/eliteyash/Sony×2/ppx-jiotv) + ppx 3 (ppx.net/stb×2)
-            //   + India-FREE playlist — sab IPTV se out (India-FREE file rctv-data pe
-            //   hosted hai agar kabhi wapas chahiye)
-            // History: hdstream-jio.json REMOVE (v2.47), vzy/starshare REMOVE (v2.48),
-            // mxplayer REMOVE (v2.49), live-api/sflex/iptvorg REMOVE (v2.50),
-            // ppx 3 ADD (v2.51), sab REMOVE + sflex VZY/JioTV+ mirrors ADD (v2.52).
-        )),
+        // v2.59 — IPTV TiviMate-STYLE (user: "Remove all channels from iptv only and integrate
+        // this app features in iptv only" + TiviMate Premium APK reference): IPTV me RC TV ke
+        // apne channels ZERO — v2.52 ke sflex VZY/JioTV+ mirrors bhi REMOVE. IPTV tile ab
+        // USER-DRIVEN PLAYER hai (TiviMate jaisa "Add playlist" model):
+        //  - In-app "+ ADD" dialog (M3U URL ya Xtream host/user/pass) — LiveTvActivity.addDialog
+        //  - Bot DM: /iptv add | xtream | epg | del | list | clear — Iptv.kt (getUpdates)
+        // Har playlist Channels.fetch/parseM3U pipeline se (groups/logos/headers/license) +
+        // XMLTV EPG (card pe "ab chal raha"). Purani sflex mirrors rctv-data repo pe hosted
+        // hain agar kabhi wapas chahiye (sflex-vzy.m3u / sflex-jiotvplus.m3u).
+        LServer("IPTV", emptyList()),
     )
 
     // Sources parallel download hote hain (IPTV v2.52 se sirf 2 lists — sflex VZY + JioTV+ mirrors)
@@ -580,7 +563,7 @@ object Channels {
             for (ch in list) arr.put(
                 JSONObject().put("id", ch.id).put("name", ch.name).put("logo", ch.logo).put("cat", ch.category)
                     .put("url", ch.url).put("backup", ch.backup).put("hdr", JSONObject(ch.headers)).put("drm", ch.license)
-                    .put("lhdr", JSONObject(ch.licenseHeaders)).put("mime", ch.mime)
+                    .put("lhdr", JSONObject(ch.licenseHeaders)).put("mime", ch.mime).put("tag", ch.tag)
             )
             cacheFile(c, idx).writeText(arr.toString())
         } catch (_: Throwable) {}
@@ -596,7 +579,8 @@ object Channels {
                 val lhdr = HashMap<String, String>()
                 o.optJSONObject("lhdr")?.let { h -> for (k in h.keys()) lhdr[k] = h.optString(k) }
                 Channel(o.optString("id"), o.optString("name"), o.optString("logo"), o.optString("cat"),
-                    o.optString("url"), o.optString("backup"), hdr, o.optString("drm"), lhdr, o.optString("mime"))
+                    o.optString("url"), o.optString("backup"), hdr, o.optString("drm"), lhdr, o.optString("mime"),
+                    o.optString("tag"))
             }.filter { it.url.isNotEmpty() }
         } catch (_: Throwable) { emptyList() }
     }
@@ -650,6 +634,8 @@ class LiveTvActivity : BaseActivity() {
     private var all: List<Channel> = emptyList()
     private var cat = "All"
     private var cur = 0
+    // v2.59 — IPTV TiviMate-style: saare playlists ke channels (tag = playlist name)
+    private var iptvMaster: List<Channel> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -667,7 +653,10 @@ class LiveTvActivity : BaseActivity() {
         grid.layoutManager = GridLayoutManager(this, 5)
         cards = ChannelAdapter({ list, i -> open(list, i) }, { App.inst.prefs.tvFavs }, { ch -> toggleFav(ch) })
         grid.adapter = cards
-        btnRetry.setOnClickListener { reload() }
+        btnRetry.setOnClickListener {
+            // v2.59 — IPTV me playlist nahi hai to Retry button = "+ ADD PLAYLIST" dialog
+            if (cur == Channels.IPTV_SERVER && Iptv.lists(this).isEmpty()) addDialog() else reload()
+        }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -676,9 +665,14 @@ class LiveTvActivity : BaseActivity() {
         // IPTV tile Channels.IPTV_SERVER bhejta hai; TV tile prefs (0..TV_SERVER_LAST) use karta hai
         cur = if (intent.hasExtra("server")) intent.getIntExtra("server", 0).coerceIn(0, Channels.SERVERS.lastIndex)
               else App.inst.prefs.tvServer.coerceIn(0, Channels.TV_SERVER_LAST)
-        val cached = Channels.loadCache(this, cur)
+        val isIptv = cur == Channels.IPTV_SERVER
+        // v2.59 — IPTV (TiviMate-style): playlist na ho to purana cache bhi NA dikhao
+        // (purane removed channels) — fresh reload + empty-state instructions
+        if (isIptv) Iptv.onEpg = { cards?.notifyDataSetChanged() }   // EPG aate hi cards refresh
+        val cached = if (isIptv && Iptv.lists(this).isEmpty()) emptyList() else Channels.loadCache(this, cur)
+        if (isIptv) iptvMaster = cached
         if (cached.isNotEmpty()) {
-            all = cached
+            all = if (isIptv) iptvFilter() else cached
             afterData()
             grid.post { grid.getChildAt(0)?.requestFocus() }
         } else {
@@ -691,22 +685,31 @@ class LiveTvActivity : BaseActivity() {
     private fun reload() {
         loading.visibility = View.VISIBLE
         emptyBox.visibility = View.GONE
+        val isIptv = cur == Channels.IPTV_SERVER
         App.inst.io.launch {
-            val list = try { Channels.fetch(Channels.SERVERS[cur]) } catch (_: Throwable) { emptyList() }
+            // v2.59 — IPTV: pehle bot ke naye /iptv commands (chhota poll), phir playlists fetch
+            if (isIptv) Iptv.pull(this@LiveTvActivity)
+            val list = try {
+                if (isIptv) Iptv.fetch(this@LiveTvActivity) else Channels.fetch(Channels.SERVERS[cur])
+            } catch (_: Throwable) { emptyList() }
+            if (isIptv && list.isNotEmpty()) Iptv.epgEnsure(this@LiveTvActivity, list)
             runOnUiThread {
                 loading.visibility = View.GONE
                 if (list.isNotEmpty()) {
                     Channels.saveCache(this@LiveTvActivity, cur, list)
-                    if (cur == Channels.IPTV_SERVER) App.inst.prefs.tvIptvCount = list.size
+                    if (isIptv) App.inst.prefs.tvIptvCount = list.size
                     else App.inst.prefs.tvCount = list.size
-                    all = list
+                    if (isIptv) iptvMaster = list
+                    all = if (isIptv) iptvFilter() else list
                     afterData()
                     if (!search.hasFocus()) grid.post { grid.getChildAt(0)?.requestFocus() }
                 } else if (all.isEmpty()) {
-                    empty.text = "Channel list nahi aayi — internet check karke dobara try karo"
-                    btnRetry.visibility = View.VISIBLE
-                    emptyBox.visibility = View.VISIBLE
-                    btnRetry.requestFocus()
+                    if (isIptv) iptvEmpty() else {
+                        empty.text = "Channel list nahi aayi — internet check karke dobara try karo"
+                        btnRetry.visibility = View.VISIBLE
+                        emptyBox.visibility = View.VISIBLE
+                        btnRetry.requestFocus()
+                    }
                 }
             }
         }
@@ -722,7 +725,51 @@ class LiveTvActivity : BaseActivity() {
 
     private fun buildServerRow() {
         serverRow.removeAllViews()
-        if (cur == Channels.IPTV_SERVER) return  // IPTV screen me server switcher nahi — sirf IPTV content
+        if (cur == Channels.IPTV_SERVER) {
+            // v2.59 — TiviMate-style playlist switcher: "All" + har playlist + "+ ADD" chip
+            val lbl = TextView(this)
+            lbl.text = "Playlists:"
+            lbl.textSize = 12f
+            lbl.setTypeface(lbl.typeface, Typeface.BOLD)
+            Fonts.apply(lbl)
+            lbl.setTextColor(0x88FFFFFF.toInt())
+            lbl.setPadding(0, dp(6), dp(8), dp(6))
+            lbl.gravity = Gravity.CENTER_VERTICAL
+            serverRow.addView(lbl)
+            val curTag = App.inst.prefs.iptvTag
+            val entries = listOf("All" to "") + Iptv.lists(this).map { it.name to it.name }
+            for ((nm, tag) in entries) {
+                val chip = TextView(this)
+                chip.text = if (tag == curTag) "● $nm" else nm
+                chip.textSize = 12f
+                chip.setTypeface(chip.typeface, Typeface.BOLD)
+                Fonts.apply(chip)
+                chip.setBackgroundResource(R.drawable.chip_bg)
+                chip.setPadding(dp(14), dp(6), dp(16), dp(6))
+                chip.gravity = Gravity.CENTER_VERTICAL
+                chip.isFocusable = true; chip.isClickable = true
+                chip.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
+                Focus.grow(chip, 1.06f)
+                chip.setOnClickListener { selectPls(tag) }
+                chip.setTextColor(if (tag == curTag) 0xFF00D2FF.toInt() else 0xFFFFFFFF.toInt())
+                serverRow.addView(chip)
+            }
+            val add = TextView(this)
+            add.text = "+ ADD"
+            add.textSize = 12f
+            add.setTypeface(add.typeface, Typeface.BOLD)
+            Fonts.apply(add)
+            add.setBackgroundResource(R.drawable.chip_bg)
+            add.setPadding(dp(14), dp(6), dp(16), dp(6))
+            add.gravity = Gravity.CENTER_VERTICAL
+            add.isFocusable = true; add.isClickable = true
+            add.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
+            Focus.grow(add, 1.06f)
+            add.setOnClickListener { addDialog() }
+            add.setTextColor(0xFFFFD54A.toInt())
+            serverRow.addView(add)
+            return
+        }
         val label = TextView(this)
         label.text = "Server:"
         label.textSize = 12f
@@ -844,6 +891,64 @@ class LiveTvActivity : BaseActivity() {
         }
     }
 
+    // ---------------- v2.59 — IPTV TiviMate-style playlists ----------------
+
+    /** Selected playlist ("" = All) ke channels — chips row ka filter. */
+    private fun iptvFilter(): List<Channel> {
+        val t = App.inst.prefs.iptvTag
+        if (t.isEmpty() || iptvMaster.isEmpty()) return iptvMaster
+        val f = iptvMaster.filter { it.tag == t }
+        return if (f.isEmpty()) iptvMaster else f
+    }
+
+    private fun selectPls(tag: String) {
+        App.inst.prefs.iptvTag = tag
+        all = iptvFilter()
+        afterData()
+    }
+
+    /** IPTV empty state — playlist na ho to TiviMate-jaisa add instructions. */
+    private fun iptvEmpty() {
+        val n = Iptv.lists(this).size
+        empty.text = if (n == 0)
+            "IPTV ab TiviMate-STYLE hai — purane sab channels remove. Apni playlist add karo:\n\n" +
+                "1) niche + ADD PLAYLIST dabao (M3U URL ya Xtream host/user/pass)\n" +
+                "2) ya bot ko DM bhejo: /iptv add <m3u-url>\n" +
+                "    Xtream: /iptv xtream <host> <user> <pass>\n" +
+                "    EPG: /iptv epg <xmltv-url>   ·   List: /iptv list"
+        else "Playlist fetch nahi hui — internet check karke dobara try karo"
+        btnRetry.text = if (n == 0) "+  ADD PLAYLIST" else "RETRY"
+        btnRetry.visibility = View.VISIBLE
+        emptyBox.visibility = View.VISIBLE
+        btnRetry.requestFocus()
+    }
+
+    /** TiviMate ka "Add playlist" — remote-friendly dialog (TV keyboard se type ho jata hai). */
+    private fun addDialog() {
+        val et = EditText(this)
+        et.hint = "http://.../playlist.m3u   YA   host user pass"
+        et.setSingleLine(true)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("IPTV — playlist add (TiviMate-style)")
+            .setMessage("M3U URL ya Xtream: <host> <user> <pass> [naam]\n(Aur ek tariqa: bot ko DM — /iptv add <url>)")
+            .setView(et)
+            .setPositiveButton("ADD") { _, _ ->
+                val t = et.text.toString().trim()
+                if (t.isNotEmpty()) {
+                    loading.visibility = View.VISIBLE
+                    App.inst.io.launch {
+                        val reply = Iptv.handle(this@LiveTvActivity, t)
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this@LiveTvActivity, reply, android.widget.Toast.LENGTH_LONG).show()
+                            reload()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun open(list: List<Channel>, index: Int) {
         LivePlayActivity.queue = list
         // section bhi bhejo — player ka retry isi section ke servers me dhoondhta hai
@@ -880,7 +985,8 @@ class ChannelAdapter(
         val ch = items[i]
         LiveLogo.load(h.logo, ch.logo)
         h.name.text = ch.name
-        h.cat.text = ch.category
+        // v2.59 — IPTV: group + EPG "ab chal raha" (title + next); TV channels: sirf group
+        h.cat.text = Iptv.cardCat(ch)
         h.fav.visibility = if (favs().contains(ch.name.lowercase().trim())) View.VISIBLE else View.GONE
         h.itemView.setOnClickListener { _ -> click(items, i) }
         h.itemView.setOnLongClickListener { toggle(ch); true }

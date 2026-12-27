@@ -63,6 +63,17 @@ class Prefs(ctx: Context) {
     var tvIptvCount: Int
         get() = sp.getInt("tvIptvCount", 0)
         set(v) { sp.edit().putInt("tvIptvCount", v).apply() }
+    // v2.59 — IPTV TiviMate-style: user ki playlists (JSON [{name,url,epg}] — in-app dialog
+    // ya bot DM /iptv commands se), TG getUpdates offset, aur selected playlist filter
+    var iptvPls: String
+        get() = sp.getString("iptvPls", "") ?: ""
+        set(v) { sp.edit().putString("iptvPls", v).apply() }
+    var iptvUpdOffset: Long
+        get() = sp.getLong("iptvUpdOffset", 0)
+        set(v) { sp.edit().putLong("iptvUpdOffset", v).apply() }
+    var iptvTag: String
+        get() = sp.getString("iptvTag", "") ?: ""
+        set(v) { sp.edit().putString("iptvTag", v).apply() }
     /** "" = app ke andar wala server (isi TV par), warna remote server ka URL (http://...) — Coolify/PC */
     var serverUrl: String
         get() = sp.getString("serverUrl", "") ?: ""
