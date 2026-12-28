@@ -39,6 +39,9 @@ object IptvNet {
         "okhttp/4.12.0",
         JIO_UA            // Jio official app UA — Akamai pe reject ho sakta hai (v2.69), last
     )
+    /** v2.71 — TiviMate-EXACT OkHttp client (playlist + stream + license sab isi se).
+     *  v2.74 — library ab ASLI okhttp 5.5.1 hai (TiviMate dex wali): UA string + TLS fingerprint
+     *  dono match — okhttp-android AAR compileSdk-37 maangta tha isliye okhttp-jvm classes. */
     val IPTV_HTTP: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
         .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
