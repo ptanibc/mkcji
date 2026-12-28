@@ -147,10 +147,15 @@ class LivePlayActivity : BaseActivity() {
         crossRetried = false
         triedW.clear()
         lastResort = null
+        sflexMirror = false
         uaIdx = 0
         clearDigits()
         play(c.url)
     }
+
+    /** v2.67 — ye channel sflex.live mirror se chal raha hai (worker dead hone par) —
+     *  UA failover + TiviMate overlay behavior IPTV jaisa. */
+    private var sflexMirror = false
 
     /** v2.57 — PlusTV/InPlex/Drive-APK stream worker resolver: ?id=<jio_channel_id> → JSON
      *  [{channel_id, mpd_url, cookie(__hdnea__), keyId, key, all_keys}] — har call pe FRESH
@@ -164,6 +169,29 @@ class LivePlayActivity : BaseActivity() {
      *  (4) path verify SIRF id-mismatch entries pe (v2.58 — worker BTS/MOB rotate karta
      *  hai, strict verify sahi jawab reject kar raha tha); reject ho to candidate
      *  last-resort me — sab workers khatam hone par tokenless backup se pehle wahi. */
+    /** v2.67 — SFLEX MIRROR resolve: IPTV module (com.rctv.iptv) ka parsed ZioTvPlus cache
+     *  (1001 channels, 6h auto-sync) naam se dekh kar sflex stream + keylicense ClearKey
+     *  nikalta hai. Worker protocol hi hai — bas redirector sflex.live ka. */
+    private fun resolveViaMirrorOrWorker(workerUrl: String) {
+        loading.visibility = View.VISIBLE
+        errorPanel.visibility = View.GONE
+        loadingText.text = "${ch.name} — stream dhundh rahe hain…"
+        App.inst.io.launch {
+            val mirror = try { SflexMirror.find(this@LivePlayActivity, ch.name) } catch (_: Throwable) { null }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val m = mirror
+                if (m != null && m.url.startsWith("http")) {
+                    ch = m
+                    sflexMirror = true
+                    play(m.url)
+                } else {
+                    resolveWorker(workerUrl)
+                }
+            }
+        }
+    }
+
     private fun resolveWorker(url: String) {
         loading.visibility = View.VISIBLE
         errorPanel.visibility = View.GONE
@@ -288,7 +316,11 @@ class LivePlayActivity : BaseActivity() {
         // v2.53 — worker URLs (?id=) pehle RESOLVE hote hain: fresh __hdnea__ cookie +
         // clearkey JSON aata hai (PlusTV/InPlex/Drive-APK model), phir direct stream play.
         if (url.contains("?id=") && url.contains("workers.dev")) {
-            resolveWorker(url)
+            // v2.67 — worker se PEHLE sflex.live mirror: workers ab Jio-blocked hain
+            // ("URL Extraction Failed" 500 — Jio ne Cloudflare IPs roke). sflex redirector
+            // TiviMate-proven hai, har play pe fresh token deta hai. Mirror na mile to
+            // purana worker chain (mirrors → backup → fresh → cross-server) waisa hi chalega.
+            resolveViaMirrorOrWorker(url)
             return
         }
         val c = ch
@@ -433,9 +465,11 @@ class LivePlayActivity : BaseActivity() {
     // ---------- v2.64: IPTV UA failover + ClearKey-URL + TiviMate overlay ----------
 
     /** IPTV me UA chain (sflex playlist/server kuch UAs block karta hai — v2.63 diagnosis),
-     *  TV sections me app ka apna UA. Channel ka KODIPROP UA isko override karta hai. */
+     *  TV sections me app ka apna UA. Channel ka KODIPROP UA isko override karta hai.
+     *  v2.67 — TV ka sflex.live MIRROR channel bhi IPTV wali UA chain use karta hai
+     *  (sflex 'Mi TV'/Chrome-style UA ko 302→google block karta hai; VLC/okhttp chain proven). */
     private fun playerUa(): String =
-        if (isIptv()) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
+        if (isIptv() || ch.url.contains("sflex.live")) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
 
     /** ClearKey license URL → JSON {keys:[{kty,k,kid}]} (base64url, sflex keylicense style).
      *  null = keys nahi mile (UA retry upar handle hota hai). */
@@ -543,7 +577,9 @@ class LivePlayActivity : BaseActivity() {
             // v2.64 — IPTV: sabse pehle UA failover (sflex kuch UAs block karta hai; VLC →
             // app UA → okhttp chain se wahi stream dobara), phir error panel — user playlists
             // ke static URLs hain, worker/backup/cross-server chain unpe lagoo hi nahi.
-            if (isIptv()) {
+            // v2.67 — sflex.live MIRROR channels (TV tab me) bhi isi UA failover chain me:
+            // sflex kuch UAs (Mi TV/Chrome-style) ko 302→google block karta hai.
+            if (isIptv() || sflexMirror) {
                 if (uaIdx < Channels.IPTV_UAS.lastIndex) {
                     uaIdx++
                     loadingText.text = "${ch.name} — doosre player UA se try kar rahe hain…"
