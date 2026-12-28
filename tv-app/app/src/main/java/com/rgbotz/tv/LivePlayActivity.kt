@@ -58,6 +58,13 @@ class LivePlayActivity : BaseActivity() {
     private var crossRetried = false
     /** v2.57 — is play me kaunse stream-workers try ho chuke (auto server-switch ke liye). */
     private val triedW = mutableSetOf<String>()
+    /** v2.68 — is channel ka WORKER URL (?id=) — sflex mirror fail hone par isi chain pe
+     *  wapas aana hai (worker-first model, teeno working APKs jaisa). */
+    private var lastWorkerUrl = ""
+    /** v2.68 — sflex mirror is play me try ho chuka (har resolve me sirf EK baar). */
+    private var mirrorTried = false
+    /** v2.68 — sflex mirror ke baad worker-chain pe wapas aa chuke (loop guard). */
+    private var mirrorToWorkerDone = false
     /** v2.58 — path-verify reject kar de to bhi well-formed jawab (fresh cookie+keys) ko
      *  last-resort rakho — tokenless backup se kahin behtar. */
     private var lastResort: Channel? = null
@@ -148,6 +155,9 @@ class LivePlayActivity : BaseActivity() {
         triedW.clear()
         lastResort = null
         sflexMirror = false
+        lastWorkerUrl = ""
+        mirrorTried = false
+        mirrorToWorkerDone = false
         uaIdx = 0
         clearDigits()
         play(c.url)
@@ -169,24 +179,30 @@ class LivePlayActivity : BaseActivity() {
      *  (4) path verify SIRF id-mismatch entries pe (v2.58 — worker BTS/MOB rotate karta
      *  hai, strict verify sahi jawab reject kar raha tha); reject ho to candidate
      *  last-resort me — sab workers khatam hone par tokenless backup se pehle wahi. */
-    /** v2.67 — SFLEX MIRROR resolve: IPTV module (com.rctv.iptv) ka parsed ZioTvPlus cache
-     *  (1001 channels, 6h auto-sync) naam se dekh kar sflex stream + keylicense ClearKey
-     *  nikalta hai. Worker protocol hi hai — bas redirector sflex.live ka. */
-    private fun resolveViaMirrorOrWorker(workerUrl: String) {
+    /** v2.68 — SFLEX MIRROR FALLBACK (pehle PEHLA step tha — v2.67). Ab worker PEHLE:
+     *  teeno working APKs (PlusTV/InPlex/Drive) ka exact model wahi hai — apna worker
+     *  fresh cookie+keys deta hai, sflex nahi. Workers fail ho jayen (sab try, tab ka
+     *  apna + teeno mirrors) TAB sflex redirector ek baar try hota hai — name-match se.
+     *  Isse v2.67 wala dead-end khatam: sflex entry fail ho to chain ASLI worker pe wapas. */
+    private fun resolveViaMirror(name: String) {
         loading.visibility = View.VISIBLE
         errorPanel.visibility = View.GONE
-        loadingText.text = "${ch.name} — stream dhundh rahe hain…"
+        loadingText.text = "$name — mirror server try kar rahe hain…"
         App.inst.io.launch {
-            val mirror = try { SflexMirror.find(this@LivePlayActivity, ch.name) } catch (_: Throwable) { null }
+            val mirror = try { SflexMirror.find(this@LivePlayActivity, name) } catch (_: Throwable) { null }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 val m = mirror
                 if (m != null && m.url.startsWith("http")) {
-                    ch = m
+                    // mirror ke saath ORIGINAL channel ka backup bhi chalna chahiye
+                    // (freshRetry/crossServer me kaam aaye)
+                    ch = Channel("", m.name, m.logo, m.category, m.url, ch.backup,
+                        m.headers, m.license, m.licenseHeaders, m.mime, m.tag)
                     sflexMirror = true
                     play(m.url)
                 } else {
-                    resolveWorker(workerUrl)
+                    // mirror nahi mila — worker chain ka agla kadam (lastResort/backup/error)
+                    resolveWorker(lastWorkerUrl)
                 }
             }
         }
@@ -198,11 +214,18 @@ class LivePlayActivity : BaseActivity() {
         loadingText.text = "${ch.name} — fresh link le rahe hain…"
         val cid = url.substringAfter("id=").substringBefore("&").trim()
         val own = url.substringBefore("?id=").trim()   // channel ke tab ka apna worker
-        val next = (listOf(own) + listOf(Channels.WORKER_PLUS, Channels.WORKER_INPLEX, Channels.WORKER_GEO))
+        // v2.68 — chain: tab ka APNA worker + chaaron mirrors (WORKERS_ALL — plustvapi ab
+        // PlusTV ka asli worker hai, eliteapiyash last me extra mirror)
+        val next = (listOf(own) + Channels.WORKERS_ALL)
             .distinct().filter { it.isNotEmpty() && it !in triedW }
         if (next.isEmpty() || cid.isEmpty()) {
-            // v2.58 — sab workers khatam: PEHLE last-resort (fresh cookie+keys wala candidate,
-            // path-verify ne reject kiya tha) — tokenless backup Jio pe mara hua hai
+            // v2.68 — sab workers khatam: PEHLE sflex MIRROR (ek baar), phir last-resort
+            // (fresh cookie+keys wala candidate), phir tokenless backup
+            if (!mirrorTried) {
+                mirrorTried = true
+                resolveViaMirror(ch.name)
+                return
+            }
             lastResort?.let { lr ->
                 lastResort = null
                 ch = lr
@@ -315,12 +338,15 @@ class LivePlayActivity : BaseActivity() {
     private fun play(url: String) {
         // v2.53 — worker URLs (?id=) pehle RESOLVE hote hain: fresh __hdnea__ cookie +
         // clearkey JSON aata hai (PlusTV/InPlex/Drive-APK model), phir direct stream play.
+        // v2.68 — WORKER-FIRST (teeno working APKs ka exact model): sflex mirror v2.67 jaisa
+        // pehle NAHI — workers isi waqt healthy hain (plustvapi/eliteapiyash/inplexapi/geolive
+        // sab live-tested 2026-12-28, fresh tokens). Mirror ab chain ka FALLBACK hai — workers
+        // fail hon tab (v2.67 ka Jio-block wala case). Isse RC-TV ka playback wahi pipeline
+        // chalata hai jo 3no working APKs use karte hain.
         if (url.contains("?id=") && url.contains("workers.dev")) {
-            // v2.67 — worker se PEHLE sflex.live mirror: workers ab Jio-blocked hain
-            // ("URL Extraction Failed" 500 — Jio ne Cloudflare IPs roke). sflex redirector
-            // TiviMate-proven hai, har play pe fresh token deta hai. Mirror na mile to
-            // purana worker chain (mirrors → backup → fresh → cross-server) waisa hi chalega.
-            resolveViaMirrorOrWorker(url)
+            lastWorkerUrl = url
+            mirrorTried = false
+            resolveWorker(url)
             return
         }
         val c = ch
@@ -591,6 +617,17 @@ class LivePlayActivity : BaseActivity() {
                     uaIdx = 0
                     loadingText.text = "${ch.name} — backup playlist se try kar rahe hain…"
                     play(ch.backup)
+                } else if (sflexMirror && !mirrorToWorkerDone) {
+                    // v2.68 — sflex MIRROR fail: ASLI worker chain pe wapas (v2.67 me yahan
+                    // DEAD-END tha — mirror fail to channel pakka mar jata tha, worker kabhi
+                    // try nahi hota tha. Ab mirror = sirf fallback, worker hi primary hai.)
+                    mirrorToWorkerDone = true
+                    sflexMirror = false
+                    uaIdx = 0
+                    hideTm()
+                    loadingText.text = "${ch.name} — main server se try kar rahe hain…"
+                    loading.visibility = View.VISIBLE
+                    resolveWorker(lastWorkerUrl)
                 } else if (!freshRetried) {
                     // v2.65 — sflex CDN tokens 6h me expire: list dobara fetch karke FRESH URL
                     freshRetry()
@@ -605,7 +642,7 @@ class LivePlayActivity : BaseActivity() {
                 }
                 return
             }
-            if (ch.url.contains("?id=") && ch.url.contains("workers.dev") && triedW.size < 3) {
+            if (ch.url.contains("?id=") && ch.url.contains("workers.dev") && triedW.size < Channels.WORKERS_ALL.size) {
                 resolveWorker(ch.url)
             } else if (!playingBackup && ch.backup.isNotEmpty()) {
                 playingBackup = true
@@ -657,6 +694,9 @@ class LivePlayActivity : BaseActivity() {
                 if (fresh != null) {
                     ch = fresh
                     playingBackup = false // fresh ka backup bhi try ho sake
+                    // v2.68 — naya link = NAYA mauka: workers + mirror chain reset (auto server switch)
+                    triedW.clear(); mirrorTried = false; mirrorToWorkerDone = false
+                    lastWorkerUrl = if (fresh.url.contains("?id=")) fresh.url else ""
                     val q = queue.toMutableList()
                     if (index in q.indices) q[index] = fresh
                     queue = q
@@ -701,6 +741,9 @@ class LivePlayActivity : BaseActivity() {
                     ch = f
                     playingBackup = false   // naye server ka backup bhi chalega
                     freshRetried = true     // wapas purane server ke fresh link pe nahi jana
+                    // v2.68 — naya server = poora chain fresh: workers reset (auto server switch)
+                    triedW.clear(); mirrorTried = false; mirrorToWorkerDone = false
+                    lastWorkerUrl = if (f.url.contains("?id=")) f.url else ""
                     val q = queue.toMutableList()
                     if (index in q.indices) q[index] = f
                     queue = q

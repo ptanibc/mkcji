@@ -88,16 +88,21 @@ object Channels {
     val IPTV_UAS = listOf("VLC/3.0.21", UA, "okhttp/4.12.0")
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
-    private const val CACHE_V = 9      // cache schema — v2.65: backup-chain + casing-fallback merge isi se invalidate
+    private const val CACHE_V = 10     // cache schema — v2.68: naye workers (plustvapi) + npoint list isi se invalidate
 
     // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
     // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,
-    // key}] — har call pe FRESH token (+PlusTV-jaisa). Teeno EK HI backend ke mirrors hain
-    // (probe: same response), isliye play-resolver (LivePlayActivity) sequence me try karta
-    // hai: PlusTV ka eliteapiyash primary, InPlex ka inplexapi + Drive APK ka geolive backup.
-    const val WORKER_PLUS = "https://eliteapiyash.streamxlive.workers.dev"
+    // key}] — har call pe FRESH token (+PlusTV-jaisa). v2.68 — workers APKs ke dex se DOBARA
+    // nikale (asli): +PlusTV ka APNA worker plustvapi.streamxyess (eliteapiyash purana mirror
+    // hai — ab bhi zinda, chain me last), InPlex ka inplexapi, Drive APK ka geolive.
+    // PLAY ORDER (LivePlayActivity): tab ka APNA worker pehle (3no working APKs ka exact
+    // model), phir baaki teen mirrors — auto server switch.
+    const val WORKER_PLUS = "https://plustvapi.streamxyess.workers.dev"
+    const val WORKER_PLUS_OLD = "https://eliteapiyash.streamxlive.workers.dev"
     const val WORKER_INPLEX = "https://inplexapi.yashishere.workers.dev"
     const val WORKER_GEO = "https://geolive.streamxlive.workers.dev"
+    /** v2.68 — resolve chain ka order: apna worker resolveWorker khud pehle lagata hai. */
+    val WORKERS_ALL = listOf(WORKER_PLUS, WORKER_INPLEX, WORKER_GEO, WORKER_PLUS_OLD)
     const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio CDN ka known-good UA
 
     // v2.42 — JioTV LIVE channel list (reference JioTV+ Flutter app ka exact flow): har session
@@ -113,6 +118,10 @@ object Channels {
     // v2.55 — global backup list (942 ch, 890 channel_id, rctv-data global CDN) — teeno
     // TV tabs ka 3rd source; Jio API fail ho to bhi list kabhi khali nahi hoti (v2.53 bug)
     private const val PLUSTV_BACKUP = "https://raw.githubusercontent.com/ptanibc/rctv-data/main/plustv-npoint.json"
+    // v2.68 — +PlusTV/InPlex APKs ke andar ka ASLI npoint config (942 ch, live — dono working
+    // apps yahi list use karte hain). Jio API 450/geo-block ho to bhi list 100% aayegi —
+    // entries me channel_id + key/keyId inline hote hain, playback worker se fresh token.
+    private const val NPOINT_APPS = "https://api.npoint.io/3564a6de494bfc2d5d00"
     // v2.53 — GEO_LIVE_URL (list-mode ab 400 "Give a Valid ID" deta hai — worker per-channel
     // ho gaya), JIO_NPOINT_NEW (3564a6de) aur JIO_FALLBACK_URL (plustv-npoint snapshot) REMOVE
     // — purana Live TV user ke 3 apps ke worker-model pe shift (WORKER_* Channels object me).
@@ -133,13 +142,14 @@ object Channels {
         // snapshot), JioTV+ tab (jiotv.json sflex redirectors), GEO_LIVE_URL-as-list.
         // v2.55 — USER: "me 3 app diya tha live tv ke liye, 3 no ke server name dikhao" —
         // teeno APKs ke naam ke TABS. Har tab me wahi channel-list (Jio getMobileChannelList
-        // v3.0/v3.1 + plustv-npoint.json global backup — teeno apps ka list-backend yahi hai,
-        // unke npoints 404/dead hain) par PLAYBACK WORKER alag = wahi app ka apna stream
-        // engine: PlusTV = eliteapiyash, InPlex = inplexapi, JioTV+ (Drive APK) = geolive.
-        // Resolver pehle tab ka APNA worker try karta hai, fail to baaki do (mirrors).
-        LServer("PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP)),
-        LServer("InPlex", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP), Channels.WORKER_INPLEX),
-        LServer("JioTV+", listOf(JIO_LIST_V30, JIO_LIST_V31, PLUSTV_BACKUP), Channels.WORKER_GEO),
+        // v3.0/v3.1 + npoint 3564a6de (APKs ka asli npoint, live) + plustv-npoint.json global
+        // backup) par PLAYBACK WORKER alag = wahi app ka apna stream engine:
+        // PlusTV = plustvapi (APK ka apna), InPlex = inplexapi, JioTV+ (Drive APK) = geolive.
+        // Resolver pehle tab ka APNA worker try karta hai, fail to baaki TEENO (mirrors) —
+        // auto server switch. v2.68 — plustvapi add + npoint teeno tabs pe.
+        LServer("PlusTV", listOf(JIO_LIST_V30, JIO_LIST_V31, NPOINT_APPS, PLUSTV_BACKUP)),
+        LServer("InPlex", listOf(JIO_LIST_V30, JIO_LIST_V31, NPOINT_APPS, PLUSTV_BACKUP), Channels.WORKER_INPLEX),
+        LServer("JioTV+", listOf(JIO_LIST_V30, JIO_LIST_V31, NPOINT_APPS, PLUSTV_BACKUP), Channels.WORKER_GEO),
         // v2.59 — IPTV TiviMate-STYLE (user: "Remove all channels from iptv only and integrate
         // this app features in iptv only" + TiviMate Premium APK reference): IPTV me RC TV ke
         // apne channels ZERO — v2.52 ke sflex VZY/JioTV+ mirrors bhi REMOVE. IPTV tile ab
@@ -758,16 +768,39 @@ class LiveTvActivity : BaseActivity() {
             val list = try {
                 if (isIptv) Iptv.fetch(this@LiveTvActivity) else Channels.fetch(Channels.SERVERS[cur])
             } catch (_: Throwable) { emptyList() }
-            if (isIptv && list.isNotEmpty()) Iptv.epgEnsure(this@LiveTvActivity, list)
+            // v2.68 — AUTO SERVER SWITCH (list-level): is server ki list khali aayi to baaki
+            // TV servers khud try karo — jahan se list aayi wahi tab ban jata hai (chip bhi
+            // ghumta hai). User ko manually server switch nahi karna padta.
+            var effList = list
+            var autoTo = -1
+            if (!isIptv && list.isEmpty()) {
+                for (i in 0..Channels.TV_SERVER_LAST) {
+                    if (i == cur) continue
+                    val l2 = try { Channels.fetch(Channels.SERVERS[i]) } catch (_: Throwable) { emptyList() }
+                    if (l2.isNotEmpty()) { Channels.saveCache(this@LiveTvActivity, i, l2); autoTo = i; effList = l2; break }
+                }
+            }
+            if (isIptv && effList.isNotEmpty()) Iptv.epgEnsure(this@LiveTvActivity, effList)
             runOnUiThread {
                 loading.visibility = View.GONE
-                if (list.isNotEmpty()) {
-                    Channels.saveCache(this@LiveTvActivity, cur, list)
-                    if (isIptv) App.inst.prefs.tvIptvCount = list.size
-                    else App.inst.prefs.tvCount = list.size
-                    if (isIptv) iptvMaster = list
-                    all = if (isIptv) iptvFilter() else list
+                if (autoTo >= 0) {
+                    cur = autoTo
+                    App.inst.prefs.tvServer = autoTo
+                    cat = "All"
+                }
+                if (effList.isNotEmpty()) {
+                    Channels.saveCache(this@LiveTvActivity, cur, effList)
+                    if (isIptv) App.inst.prefs.tvIptvCount = effList.size
+                    else App.inst.prefs.tvCount = effList.size
+                    if (isIptv) iptvMaster = effList
+                    all = if (isIptv) iptvFilter() else effList
                     afterData()
+                    if (autoTo >= 0) {
+                        // v2.68 — auto-switch hua to user ko bata do (kaunsa server laya list)
+                        android.widget.Toast.makeText(this@LiveTvActivity,
+                            "Server auto-switch → ${Channels.SERVERS[autoTo].name} (${effList.size} channels)",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
                     if (isIptv) guideBox.visibility = View.VISIBLE
                     if (!search.hasFocus() && !isIptv) grid.post { grid.getChildAt(0)?.requestFocus() }
                 } else if (all.isEmpty() || (isIptv && Iptv.lists(this@LiveTvActivity).isEmpty())) {
