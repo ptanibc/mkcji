@@ -24,14 +24,22 @@ import java.util.concurrent.TimeUnit
 class IptvProg(val st: Long, val en: Long, val t: String)
 
 /**
- * v2.59 — IPTV tile ab TiviMate-STYLE hai: RC TV ke apne koi channels NAHI (purane sab
- * removed). User APNI playlists add karta hai (jaise TiviMate me Add playlist):
+ * v2.59 — IPTV tile TiviMate-STYLE hai: user APNI playlists add karta hai (jaise TiviMate me
+ * Add playlist):
  *  - In-app: LIVE TV → IPTV → "+ ADD" chip (M3U URL ya Xtream host/user/pass)
  *  - Bot DM (TV pe typing mushkil isliye): /iptv add <m3u-url> | /iptv xtream <host> <user>
  *    <pass> | /iptv epg <xmltv-url> | /iptv del <naam> | /iptv list | /iptv clear
  * M3U/Xtream(get.php) parse Channels.parseM3U pipeline se hi (groups, logos, #KODIPROP
  * headers/license sab) — playback LivePlayActivity ka existing IPTV path (section 4).
  * EPG = XMLTV (xmltv_url): card pe "ab chal raha" (title + next) dikhta hai.
+ *
+ * v2.65 — add/remove option YAHIN RAHEGA (user: "Built in nahi chahiye add remove wala option
+ * chahiye"). Reliability fixes:
+ *  1) sflex panel ka directory casing origin-sensitive hai — "SFlex-Jio/ZioTvPlus.php" par 404,
+ *     "Sflex-Jio/ZioTvPlus.php" par 200/1001 channels (CF cache kabhi-kabhi purani casing bhi
+ *     serve karta hai, isliye TiviMate me kabhi-kabhi chal jata hai). Har playlist URL ke
+ *     casing variants bhi fallback sources ban gaye hain.
+ *  2) Same channel doosri playlist par mila to BACKUP stream — play fail → auto-switch.
  */
 object Iptv {
     class Pls(val name: String, val url: String, val epg: String)
@@ -72,8 +80,9 @@ object Iptv {
         val futs = pls.map { pl ->
             pl to pool.submit(Callable<Pair<List<Channel>, String>> {
                 try {
-                    // LServer(sources=[url]) → fetchStatic → M3U parse (headers/license/logos/mime)
-                    val l = Channels.fetch(LServer(pl.name, listOf(pl.url))).map { ch ->
+                    // v2.65 — LServer(sources=urlVariants) → primary + casing-variant fallback;
+                    // fetchStatic har source ka future alag chalata hai, 404 wala silently skip
+                    val l = Channels.fetch(LServer(pl.name, urlVariants(pl.url))).map { ch ->
                         // Channel data-class nahi hai — seedha naya bana ke playlist tag lagao
                         Channel(ch.id, ch.name, ch.logo, ch.category, ch.url, ch.backup,
                             ch.headers, ch.license, ch.licenseHeaders, ch.mime, pl.name)
@@ -89,12 +98,40 @@ object Iptv {
             if (err.isNotEmpty()) notes.add("✗ ${pl.name}: $err")
             else if (l.isEmpty()) notes.add("✗ ${pl.name}: 0 channels — playlist khali/HTML/redirect hai (URL browser me kholke dekho)")
             else notes.add("✓ ${pl.name}: ${l.size} channels")
-            for (ch in l) byName.putIfAbsent(ch.name.lowercase().trim(), ch)
+            for (ch in l) {
+                val key = ch.name.lowercase().trim()
+                val ex = byName[key]
+                if (ex == null) byName[key] = ch
+                else if (ex.backup.isEmpty() && ex.url != ch.url)
+                    // v2.65 — same channel doosri playlist par bhi hai → backup stream
+                    // (play fail hone par LivePlayActivity auto-switch karega)
+                    byName[key] = Channel(ex.id, ex.name, ex.logo, ex.category, ex.url, ch.url,
+                        ex.headers, ex.license, ex.licenseHeaders, ex.mime, ex.tag)
+            }
         } catch (e: Throwable) {
             notes.add("✗ ${pl.name}: ${e.message ?: e.javaClass.simpleName}")
         }
         lastNote = notes.joinToString("\n")
         return byName.values.toList()
+    }
+
+    // ---------------- v2.65 — URL casing fallback + playlist merge ----------------
+
+    /** sflex panel directory casing: origin par sirf ye canonical paths 200 dete hain
+     *  (live-tested 2026-12-28). CF cache kabhi galat casing ko bhi chhupa leta hai,
+     *  isliye dono taraf ka swap variant fallback me rakhna zaroori hai. */
+    private val CASING_SWAP = listOf(
+        "SFlex-Jio" to "Sflex-Jio", "Sflex-Jio" to "SFlex-Jio",
+        "SFlex-Vzy" to "Sflex-Vzy", "Sflex-Vzy" to "SFlex-Vzy",
+    )
+
+    /** Primary URL + casing-swapped variants (jo match karein) — fetchStatic har source
+     *  parallel try karta hai, jo parsed non-empty de wahi channels me aayega. */
+    private fun urlVariants(url: String): List<String> {
+        val out = LinkedHashSet<String>()
+        out.add(url)
+        for ((a, b) in CASING_SWAP) if (a in url) out.add(url.replace(a, b))
+        return out.toList()
     }
 
     // ---------------- TG bot commands (getUpdates polling) ----------------

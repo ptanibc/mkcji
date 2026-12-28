@@ -88,7 +88,7 @@ object Channels {
     val IPTV_UAS = listOf("VLC/3.0.21", UA, "okhttp/4.12.0")
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
-    private const val CACHE_V = 8      // cache schema — v2.64: clearkey-URL marker (license_type) isi se aayega
+    private const val CACHE_V = 9      // cache schema — v2.65: backup-chain + casing-fallback merge isi se invalidate
 
     // v2.53 — USER ke 3 apps (PlusTV.apk + InPlex.apk + JioTV+ Flutter Drive APK) ke stream
     // workers: ?id=<jio_channel_id> → JSON [{channel_id, mpd_url, cookie(__hdnea__), keyId,

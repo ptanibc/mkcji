@@ -102,7 +102,7 @@ jobs:
       - name: Build APK
         working-directory: tv-app
         run: |
-          ARGS="-PtgApiHash=$TG_HASH -PtgBotToken=$TG_TOKEN -PversionCode=${VCODE:-11} -PversionName=${VNAME:-2.1}"
+          ARGS="-PtgApiHash=$TG_HASH -PtgBotToken=$TG_TOKEN -PversionCode=${VCODE:-17} -PversionName=${VNAME:-2.65}"
           if [ "$HAS_KS" = "true" ] && [ -n "$KS_PASS" ]; then
             ARGS="$ARGS -PksFile=/tmp/release.p12 -PksPass=$KS_PASS -PksAlias=${KS_ALIAS:-tgtv}"
           else

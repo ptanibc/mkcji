@@ -548,6 +548,16 @@ class LivePlayActivity : BaseActivity() {
                     uaIdx++
                     loadingText.text = "${ch.name} — doosre player UA se try kar rahe hain…"
                     play(ch.url)
+                } else if (!playingBackup && ch.backup.isNotEmpty()) {
+                    // v2.65 — same channel doosri playlist par hai (backup stream):
+                    // UA chain reset karke backup URL try (ZioTvPlus ↔ VZY cross-server)
+                    playingBackup = true
+                    uaIdx = 0
+                    loadingText.text = "${ch.name} — backup playlist se try kar rahe hain…"
+                    play(ch.backup)
+                } else if (!freshRetried) {
+                    // v2.65 — sflex CDN tokens 6h me expire: list dobara fetch karke FRESH URL
+                    freshRetry()
                 } else {
                     val msg = error.cause?.message ?: error.errorCodeName
                     loading.visibility = View.GONE
@@ -593,9 +603,17 @@ class LivePlayActivity : BaseActivity() {
         loading.visibility = View.VISIBLE
         App.inst.io.launch {
             val fresh = try {
-                val srv = Channels.SERVERS[section.coerceIn(0, Channels.SERVERS.lastIndex)]
-                Channels.fetch(srv).firstOrNull { f ->
-                    (ch.id.isNotEmpty() && f.id == ch.id) || f.name.equals(ch.name, ignoreCase = true)
+                if (isIptv()) {
+                    // v2.65 — IPTV: playlists dobara fetch (fresh token URLs + casing fallback)
+                    // — SERVERS[3] ke sources khali hain, Channels.fetch 0 channels deta
+                    Iptv.fetch(this@LivePlayActivity).firstOrNull { f ->
+                        f.name.equals(ch.name, ignoreCase = true)
+                    }
+                } else {
+                    val srv = Channels.SERVERS[section.coerceIn(0, Channels.SERVERS.lastIndex)]
+                    Channels.fetch(srv).firstOrNull { f ->
+                        (ch.id.isNotEmpty() && f.id == ch.id) || f.name.equals(ch.name, ignoreCase = true)
+                    }
                 }
             } catch (_: Throwable) { null }
             runOnUiThread {
