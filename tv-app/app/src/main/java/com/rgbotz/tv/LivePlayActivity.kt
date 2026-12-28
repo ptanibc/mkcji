@@ -376,7 +376,7 @@ class LivePlayActivity : BaseActivity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (!json.isNullOrEmpty()) {
                         startPlayer(url, json)
-                    } else if (uaIdx < Channels.IPTV_UAS.lastIndex) {
+                    } else if (uaIdx < (if (isIptv()) iptvUaLastIndex() else Channels.IPTV_UAS.lastIndex)) {
                         uaIdx++; play(url)          // UA block ho sakta hai — chain ka agla
                     } else {
                         loading.visibility = View.GONE
@@ -425,7 +425,8 @@ class LivePlayActivity : BaseActivity() {
         val http: androidx.media3.datasource.DataSource.Factory =
             if (isIptv()) {
                 OkHttpDataSource.Factory(Channels.IPTV_HTTP)
-                    .setUserAgent(hdrUa ?: playerUa())
+                    // v2.72 — IPTV: channel-ka-UA + IPTV_PLAY_UAS combined chain (rotation live)
+                    .setUserAgent(iptvUa())
                     .setDefaultRequestProperties(otherHdrs)
             } else {
                 DefaultHttpDataSource.Factory()
@@ -468,7 +469,9 @@ class LivePlayActivity : BaseActivity() {
         if (isIptv() && plan != null && plan.config != null) {
             val cb = androidx.media3.exoplayer.drm.HttpMediaDrmCallback(
                 plan.config.licenseUri?.toString(), false,
-                OkHttpDataSource.Factory(Channels.IPTV_HTTP).setUserAgent(playerUa())
+                // v2.72 — license request bhi stream wale hi chain UA se (VZY widevine.php
+                // 'okhttp/*' UA par 403 deta hai — live test; TiviMate bhi same UA bhejta hai)
+                OkHttpDataSource.Factory(Channels.IPTV_HTTP).setUserAgent(iptvUa())
             )
             plan.config.licenseRequestHeaders.forEach { (k, v) -> cb.setKeyRequestProperty(k, v) }
             val drm = DefaultDrmSessionManager.Builder()
@@ -533,6 +536,23 @@ class LivePlayActivity : BaseActivity() {
      *  (sflex 'Mi TV'/Chrome-style UA ko 302→google block karta hai; VLC/okhttp chain proven). */
     private fun playerUa(): String =
         if (isIptv() || ch.url.contains("sflex.live")) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
+
+    /** v2.72 (IPTV-only 403 fix) — IPTV section ki playback UA chain: channel ka apna
+     *  KODIPROP/EXTVLCOPT UA (jaise VZY ka Chrome) pehle, phir Channels.IPTV_PLAY_UAS pura set.
+     *  Pehle hdrUa set hone par UA rotation dead thi (har attempt par wahi UA → 403 loop).
+     *  SIRF isIptv() me use hota hai — Live TV (worker/jio/sflex mirror) purani
+     *  playerUa() + IPTV_UAS chain se hi chalta hai, untouched. */
+    private fun iptvUaChain(): List<String> {
+        val hdrUa = ch.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
+        return (listOfNotNull(hdrUa) + Channels.IPTV_PLAY_UAS).distinct()
+    }
+
+    private fun iptvUa(): String {
+        val chain = iptvUaChain()
+        return chain[uaIdx.coerceIn(0, chain.lastIndex)]
+    }
+
+    private fun iptvUaLastIndex(): Int = iptvUaChain().lastIndex
 
     /** ClearKey license URL → JSON {keys:[{kty,k,kid}]} (base64url, sflex keylicense style).
      *  null = keys nahi mile (UA retry upar handle hota hai).
@@ -640,7 +660,9 @@ class LivePlayActivity : BaseActivity() {
             // v2.67 — sflex.live MIRROR channels (TV tab me) bhi isi UA failover chain me:
             // sflex kuch UAs (Mi TV/Chrome-style) ko 302→google block karta hai.
             if (isIptv() || sflexMirror) {
-                if (uaIdx < Channels.IPTV_UAS.lastIndex) {
+                // v2.72 — IPTV apni lambi chain (iptvUaChain) poora try karta hai; sflex mirror
+                // (Live TV) purani IPTV_UAS bound se hi — untouched
+                if (uaIdx < (if (isIptv()) iptvUaLastIndex() else Channels.IPTV_UAS.lastIndex)) {
                     uaIdx++
                     loadingText.text = "${ch.name} — doosre player UA se try kar rahe hain…"
                     play(ch.url)
@@ -667,9 +689,12 @@ class LivePlayActivity : BaseActivity() {
                     freshRetry()
                 } else {
                     val msg = error.cause?.message ?: error.errorCodeName
+                    // v2.72 — IPTV: error me kitne UA try hue + last UA dikhe (asli wajah
+                    // samajhne ke liye: "Response code: 403" + kaunsa UA). Live TV text same.
+                    val uaNote = if (isIptv()) "\n(${iptvUaChain().size} UA try kiye, last: ${iptvUa()})" else ""
                     loading.visibility = View.GONE
                     hideTm()
-                    errorText.text = "${ch.name} nahi chal raha\n" + msg
+                    errorText.text = "${ch.name} nahi chal raha\n" + msg + uaNote
                     errorPanel.visibility = View.VISIBLE
                     findViewById<View>(R.id.btnRetry).requestFocus()
                     Report.send("iptv_${ch.name}".replace(" ", "_"), "IPTV nahi chala: ${ch.name}", msg)

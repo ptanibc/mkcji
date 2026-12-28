@@ -89,6 +89,19 @@ object Channels {
     // blocked), VLC/okhttp/Chrome-desktop backup. Fetch + playback dono isi chain se.
     const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     val IPTV_UAS = listOf("okhttp/5.5.1", "VLC/3.0.21", "okhttp/4.12.0", DESKTOP_UA)
+    /** v2.72 (IPTV-only 403 fix) — SIRF IPTV section ki PLAYBACK UA chain. Live TV (worker/
+     *  jio / sflex mirror) aur playlist fetch purani IPTV_UAS se hi chalta rahega — untouched.
+     *  Live test 2026-12-28: sflex VZY panel 'okhttp/*' ko 403 deta hai (Chrome/VLC OK), aur
+     *  Jio CDN par wo UAs try hi nahi ho rahe the jo chal sakte hain (TiviMate/6.0.0, plaYtv).
+     *  Rotation har channel par is poori chain ko try karti hai (LivePlayActivity.iptvUaChain). */
+    val IPTV_PLAY_UAS = listOf(
+        "okhttp/5.5.1",   // TiviMate dex UA — sflex Zio panel + playlist verified
+        DESKTOP_UA,       // Chrome — 3no working apps ka proven UA (v2.69); Zio+VZY panel OK
+        "VLC/3.0.21",     // sflex panel verified (VZY playlist okhttp pe 403, VLC pe 200)
+        "TiviMate/6.0.0", // rctv module v2.67 ka TiviMate candidate — chain me missing tha
+        "okhttp/4.12.0",
+        JIO_UA            // Jio official app UA — Akamai pe reject ho sakta hai (v2.69), last
+    )
     /** v2.71 — IPTV ka TiviMate-EXACT OkHttp client (TiviMate bhi OkHttp 5.x se playlist +
      *  streams + license sab fetch karta hai — dex-proven). followRedirects + followSslRedirects
      *  default true = http→https cross-protocol bhi auto (getText ka manual redirect yahi tha). */
