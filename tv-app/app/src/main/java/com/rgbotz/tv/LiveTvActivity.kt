@@ -102,8 +102,8 @@ object Channels {
      *  ka TLS fingerprint kuch panels/CDNs pe reject hota hai — OkHttp browser-jaisa hai. */
     fun getTextOk(url: String, ua: String, timeoutMs: Int = 20_000): String {
         val client = IPTV_HTTP.newBuilder()
-            .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(timeoutMs, java.util.concurrent.TimeUnit.SECONDS)
+            .connectTimeout(12L, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.SECONDS)
             .build()
         val req = okhttp3.Request.Builder().url(url).header("User-Agent", ua).build()
         client.newCall(req).execute().use { resp ->
