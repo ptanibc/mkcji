@@ -99,6 +99,19 @@ jobs:
           echo "KS_ALIAS=${ALIAS:-tgtv}"
           echo "KS_ALIAS=${ALIAS:-tgtv}" >> "$GITHUB_ENV"
 
+      - name: Install platform android-37 (okhttp-android 5.5.1 = TiviMate artifact, compileSdk 37)
+        run: |
+          P="$ANDROID_HOME/platforms/android-37"
+          if [ ! -f "$P/source.properties" ]; then
+            echo "platform-37 missing — dl.google.com se install kar rahe hain"
+            curl -sSL --max-time 300 -o /tmp/platform37.zip "https://dl.google.com/android/repository/platform-37.0_r02.zip"
+            mkdir -p "$ANDROID_HOME/platforms/p37x" "$P"
+            unzip -q -o /tmp/platform37.zip -d "$ANDROID_HOME/platforms/p37x"
+            mv "$ANDROID_HOME/platforms/p37x"/* "$P" && rmdir "$ANDROID_HOME/platforms/p37x"
+            sed -i 's/AndroidVersion.ApiLevel=37.0/AndroidVersion.ApiLevel=37/' "$P/source.properties" || true
+          fi
+          grep -E "ApiLevel" "$P/source.properties"
+
       - name: Build APK
         working-directory: tv-app
         run: |
