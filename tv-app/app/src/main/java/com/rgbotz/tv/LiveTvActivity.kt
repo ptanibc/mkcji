@@ -82,10 +82,13 @@ class LServer(val name: String, val sources: List<String>, val worker: String = 
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    // v2.63 — sflex jaise playlist servers "Mi TV" UA ko 302→google.com se BLOCK karte hain
-    // (TiviMate isi liye chalta hai, humara fetch nahi). VLC UA pe dono sflex playlists +
-    // streams verified. fetchStatic pehla non-empty result tak candidates try karta hai.
-    val IPTV_UAS = listOf("VLC/3.0.21", UA, "okhttp/4.12.0")
+    // v2.70 — TiviMate 6.0 Beta 2 APK decompile: wo APNA koi custom UA NAHI bhejta — sirf
+    // "okhttp/5.5.1" (dex me bas yahi string). User ki playlist TiviMate me chalti thi aur
+    // RC-TV me nahi kyunki humari chain (VLC → Mi TV → okhttp/4.12.0) me TiviMate wala UA
+    // tha hi nahi. Ab okhttp/5.5.1 PEHLE (TiviMate-proven), Mi TV UA HATA (v2.63-proven
+    // blocked), VLC/okhttp/Chrome-desktop backup. Fetch + playback dono isi chain se.
+    const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    val IPTV_UAS = listOf("okhttp/5.5.1", "VLC/3.0.21", "okhttp/4.12.0", DESKTOP_UA)
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
     private const val CACHE_V = 10     // cache schema — v2.68: naye workers (plustvapi) + npoint list isi se invalidate

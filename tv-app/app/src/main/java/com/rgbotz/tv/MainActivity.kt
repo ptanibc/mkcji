@@ -38,12 +38,14 @@ class MainActivity : BaseActivity() {
         findViewById<View>(R.id.tileVideos).setOnClickListener { Nav.browse(this, "videos") }
         findViewById<View>(R.id.tileMusic).setOnClickListener { startActivity(Intent(this, MusicActivity::class.java)) }
         findViewById<View>(R.id.tilePhotos).setOnClickListener { Nav.browse(this, "photos") }
-        // IPTV tile (TV tile ke left): naya TiviMate-style IPTV module (com.rctv.iptv) —
-        // built-in sflex playlists (ZioTvPlus + VZY), ClearKey pre-fetch (blank screen fix),
-        // TiviMate UA + UA rotation (403 fix), multi-server failover, 6h background sync.
-        // Purana LiveTvActivity server=4 IPTV path yahan se hata diya (IPTV sirf naya module).
+        // IPTV tile (TV tile ke left): v2.70 — TiviMate-STYLE USER-DRIVEN IPTV (LiveTvActivity ka
+        // IPTV section): sidebar (Search/★Favourites/groups) + EPG guide + IN-APP add/remove
+        // playlist (TiviMate dialog: M3U | Xtream) + user ki APNI playlists. Purana module
+        // (com.rctv.iptv) me add/remove tha hi nahi aur user playlist wahan aati hi nahi thi —
+        // user: "ap me hi add or remove playlist dalo is app jesa ui/ux rakho".
+        // Live TV (0..2 tabs) untouched — wahi tile, wahi player.
         findViewById<View>(R.id.tileIPTV).setOnClickListener {
-            startActivity(Intent(this, com.rctv.iptv.IptvActivity::class.java))
+            startActivity(Intent(this, LiveTvActivity::class.java).putExtra("server", Channels.IPTV_SERVER))
         }
         findViewById<View>(R.id.tileTV).setOnClickListener { startActivity(Intent(this, LiveTvActivity::class.java)) }
         findViewById<View>(R.id.chipRefresh).setOnClickListener {
@@ -87,9 +89,15 @@ class MainActivity : BaseActivity() {
         findViewById<TextView>(R.id.nPhotos).text = "${Fmt.count(np)} photos"
         val ntv = app.prefs.tvCount
         findViewById<TextView>(R.id.nTV).text = if (ntv > 0) "${Fmt.count(ntv)} channels live" else "Live darshan"
-        // IPTV count ab naye module ke cache se (built-in ZioTvPlus + VZY playlists)
-        val niptv = com.rctv.iptv.IptvRepository.get(this).cachedChannels().size
-        findViewById<TextView>(R.id.nIPTV).text = if (niptv > 0) "${Fmt.count(niptv)} IPTV channels" else "IPTV darshan"
+        // v2.70 — IPTV count user playlists ke fetch-cache se (tvIptvCount — LiveTvActivity IPTV
+        // section save karta hai). Playlist na ho to "Add playlist" hint.
+        val npls = Iptv.lists(this).size
+        val niptv = app.prefs.tvIptvCount
+        findViewById<TextView>(R.id.nIPTV).text = when {
+            niptv > 0 -> "${Fmt.count(niptv)} IPTV channels"
+            npls > 0 -> "IPTV load ho raha…"
+            else -> "IPTV — playlist add karo"
+        }
         val items = lib.items().filter { it.kind != Kind.SUB }.take(8)
         adapter.set(items)
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
