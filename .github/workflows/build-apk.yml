@@ -104,11 +104,15 @@ jobs:
           P="$ANDROID_HOME/platforms/android-37"
           if [ ! -f "$P/source.properties" ]; then
             echo "platform-37 missing — dl.google.com se install kar rahe hain"
+            rm -rf /tmp/p37x
             curl -sSL --max-time 300 -o /tmp/platform37.zip "https://dl.google.com/android/repository/platform-37.0_r02.zip"
-            mkdir -p "$ANDROID_HOME/platforms/p37x" "$P"
-            unzip -q -o /tmp/platform37.zip -d "$ANDROID_HOME/platforms/p37x"
-            mv "$ANDROID_HOME/platforms/p37x"/* "$P" && rmdir "$ANDROID_HOME/platforms/p37x"
-            sed -i 's/AndroidVersion.ApiLevel=37.0/AndroidVersion.ApiLevel=37/' "$P/source.properties" || true
+            mkdir -p /tmp/p37x "$P"
+            unzip -q -o /tmp/platform37.zip -d /tmp/p37x
+            SP=$(find /tmp/p37x -name source.properties | head -1)
+            [ -n "$SP" ] || { echo "source.properties nahi mila zip me"; exit 1; }
+            mv "$(dirname "$SP")"/* "$P"/
+            rm -rf /tmp/p37x
+            sed -i 's/AndroidVersion.ApiLevel=37.0/AndroidVersion.ApiLevel=37/' "$P/source.properties"
           fi
           grep -E "ApiLevel" "$P/source.properties"
 
