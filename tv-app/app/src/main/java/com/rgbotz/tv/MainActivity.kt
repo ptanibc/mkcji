@@ -38,9 +38,12 @@ class MainActivity : BaseActivity() {
         findViewById<View>(R.id.tileVideos).setOnClickListener { Nav.browse(this, "videos") }
         findViewById<View>(R.id.tileMusic).setOnClickListener { startActivity(Intent(this, MusicActivity::class.java)) }
         findViewById<View>(R.id.tilePhotos).setOnClickListener { Nav.browse(this, "photos") }
-        // IPTV tile (TV tile ke left): sflex 4 playlists + iptv-org — LiveTvActivity ko server=4 milta hai
+        // IPTV tile (TV tile ke left): naya TiviMate-style IPTV module (com.rctv.iptv) —
+        // built-in sflex playlists (ZioTvPlus + VZY), ClearKey pre-fetch (blank screen fix),
+        // TiviMate UA + UA rotation (403 fix), multi-server failover, 6h background sync.
+        // Purana LiveTvActivity server=4 IPTV path yahan se hata diya (IPTV sirf naya module).
         findViewById<View>(R.id.tileIPTV).setOnClickListener {
-            startActivity(Intent(this, LiveTvActivity::class.java).putExtra("server", Channels.IPTV_SERVER))
+            startActivity(Intent(this, com.rctv.iptv.IptvActivity::class.java))
         }
         findViewById<View>(R.id.tileTV).setOnClickListener { startActivity(Intent(this, LiveTvActivity::class.java)) }
         findViewById<View>(R.id.chipRefresh).setOnClickListener {
@@ -84,7 +87,8 @@ class MainActivity : BaseActivity() {
         findViewById<TextView>(R.id.nPhotos).text = "${Fmt.count(np)} photos"
         val ntv = app.prefs.tvCount
         findViewById<TextView>(R.id.nTV).text = if (ntv > 0) "${Fmt.count(ntv)} channels live" else "Live darshan"
-        val niptv = app.prefs.tvIptvCount
+        // IPTV count ab naye module ke cache se (built-in ZioTvPlus + VZY playlists)
+        val niptv = com.rctv.iptv.IptvRepository.get(this).cachedChannels().size
         findViewById<TextView>(R.id.nIPTV).text = if (niptv > 0) "${Fmt.count(niptv)} IPTV channels" else "IPTV darshan"
         val items = lib.items().filter { it.kind != Kind.SUB }.take(8)
         adapter.set(items)

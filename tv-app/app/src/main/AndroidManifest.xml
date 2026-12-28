@@ -47,6 +47,13 @@
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
         <activity android:name=".LivePlayActivity" android:exported="false" android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
+        <!-- Naya IPTV module (com.rctv.iptv): TiviMate-style UI + player, built-in sflex
+             playlists, ClearKey pre-fetch (blank screen fix), UA rotation (403 fix),
+             multi-server failover, 6h background sync. Manual playlist add NAHI hai. -->
+        <activity android:name="com.rctv.iptv.IptvActivity" android:exported="false" android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
+        <activity android:name="com.rctv.iptv.IptvPlayerActivity" android:exported="false" android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />

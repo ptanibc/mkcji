@@ -33,6 +33,8 @@ class App : Application() {
         streams = Streams()
         streams.aheadMb = BufferProfile.of(this, prefs.bufferMode == 1, prefs.smooth).aheadMb
         lib = Library(td)
+        // IPTV 6-ghante background playlist sync (naya com.rctv.iptv module — #33)
+        com.rctv.iptv.IptvSyncWorker.schedule(this)
         // Remote server set hai to embedded Python server start hi nahi hota — memory bachi, net bhi.
         if (hasApi && prefs.serverUrl.isBlank()) startServer()
         Thread {
