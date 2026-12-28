@@ -111,6 +111,13 @@ object Channels {
     // playback me reject ho raha tha (3no apps chale, RC-TV nahi). Ye UA teeno working apps ka
     // PROVEN config hai — Live TV playback isi ko use karega (IPTV apni chain pe hi rahega).
     const val CHROME_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36"
+    /** v2.69 — worker calls ka shared OkHttp client (+PlusTV APK ka EXACT stack — Chrome UA
+     *  resolveWorker me header hota hai). Ek hi client = connection-pool + browser-jaisa TLS. */
+    val WORKER_HTTP: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     // v2.42 — JioTV LIVE channel list (reference JioTV+ Flutter app ka exact flow): har session
     // pe getMobileChannelList se fresh stream URLs aate hain (Jio ke naye Akamai token-auth

@@ -251,14 +251,19 @@ class LivePlayActivity : BaseActivity() {
         triedW.add(w)
         App.inst.io.launch {
             val resolved: Channel? = try {
-                val conn = URL("$w?id=$cid").openConnection() as HttpURLConnection
-                conn.connectTimeout = 12_000
-                conn.readTimeout = 12_000
-                // v2.69 — +PlusTV APK ka EXACT UA (decompiled): worker ?id= call pe Chrome/150
-                // Pixel 9. Purana Mi-TV UA (Channels.UA) streamxyash workers/networks pe block
-                // ho sakta tha — 3no working apps isi Chrome UA se call karte hain.
-                conn.setRequestProperty("User-Agent", Channels.CHROME_UA)
-                val t = conn.inputStream.bufferedReader().use { it.readText() }
+                // v2.69 — +PlusTV APK ka EXACT stack (decompiled): OkHttp + Chrome/150 Pixel 9 UA
+                // worker ?id= call pe. OkHttp ka TLS fingerprint browser-jaisa hai — purana
+                // HttpURLConnection + Mi-TV UA (Channels.UA) Cloudflare bot-rules pe block ho
+                // sakta tha (v2.63 PROVEN: streamxyash servers 'Mi TV' UA block karte hain).
+                // 3no working apps OkHttp + Chrome UA se hi call karte hain.
+                val req = okhttp3.Request.Builder()
+                    .url("$w?id=$cid")
+                    .header("User-Agent", Channels.CHROME_UA)
+                    .build()
+                val t = Channels.WORKER_HTTP.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}")
+                    resp.body?.string() ?: ""
+                }
                 // footer-tolerant parse: sirf pehle '[' se last ']' tak ka JSON hissa
                 val i = t.indexOf('['); val j = t.lastIndexOf(']')
                 val arr = JSONArray(if (i >= 0 && j > i) t.substring(i, j + 1) else t)

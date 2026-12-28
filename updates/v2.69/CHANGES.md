@@ -22,7 +22,9 @@ fail → "Sab servers me try kar liya". 3no working apps Chrome UA ki wajah se c
 
 ### Fix — SIRF Live TV (IPTV untouched)
 - `Channels.CHROME_UA` naya constant (+PlusTV APK ka exact UA).
-- `LivePlayActivity.resolveWorker`: worker ?id= fetch ab CHROME_UA (Mi TV nahi).
+- `LivePlayActivity.resolveWorker`: worker ?id= fetch ab **OkHttp + CHROME_UA** — +PlusTV APK
+  ka EXACT stack (wo bhi OkHttp use karti hai; HttpURLConnection ka TLS fingerprint Cloudflare
+  bot-rules pe block ho sakta tha). Shared `Channels.WORKER_HTTP` client (12s timeouts).
 - Resolve hone ke baad jio.com stream ke headers ab CHROME_UA (plaYtv nahi).
 - Jio LIST API (getMobileChannelList) ka plaYtv UA waisa hi (list already chal rahi hai).
 - IPTV ka pura UA-failover chain (VLC→app→okhttp) + sflex mirror chain untouched.
