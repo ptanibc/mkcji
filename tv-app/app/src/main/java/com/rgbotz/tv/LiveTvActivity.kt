@@ -89,6 +89,31 @@ object Channels {
     // blocked), VLC/okhttp/Chrome-desktop backup. Fetch + playback dono isi chain se.
     const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     val IPTV_UAS = listOf("okhttp/5.5.1", "VLC/3.0.21", "okhttp/4.12.0", DESKTOP_UA)
+    /** v2.71 — IPTV ka TiviMate-EXACT OkHttp client (TiviMate bhi OkHttp 5.x se playlist +
+     *  streams + license sab fetch karta hai — dex-proven). followRedirects + followSslRedirects
+     *  default true = http→https cross-protocol bhi auto (getText ka manual redirect yahi tha). */
+    val IPTV_HTTP: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    /** v2.71 — OkHttp GET (IPTV transport): TiviMate ka exact HTTP layer. HttpURLConnection
+     *  ka TLS fingerprint kuch panels/CDNs pe reject hota hai — OkHttp browser-jaisa hai. */
+    fun getTextOk(url: String, ua: String, timeoutMs: Int = 20_000): String {
+        val client = IPTV_HTTP.newBuilder()
+            .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(timeoutMs, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", ua).build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val body = try { resp.body?.string()?.take(90) } catch (_: Throwable) { null }
+                throw java.io.IOException("HTTP ${resp.code}" + if (body.isNullOrEmpty()) "" else " — $body")
+            }
+            return resp.body?.string() ?: ""
+        }
+    }
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
     private const val CACHE_V = 10     // cache schema — v2.68: naye workers (plustvapi) + npoint list isi se invalidate
@@ -253,7 +278,8 @@ object Channels {
                 var lastErr: Throwable? = null
                 for (ua in IPTV_UAS) {
                     try {
-                        val text = getText(s, ua, 20_000)
+                        // v2.71 — TiviMate transport: OkHttp (getTextOk), HttpURLConnection nahi
+                        val text = getTextOk(s, ua, 20_000)
                         // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
                         parsed = if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
                             val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text

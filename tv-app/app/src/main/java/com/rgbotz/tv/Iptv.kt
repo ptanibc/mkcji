@@ -408,9 +408,10 @@ object Iptv {
         } catch (_: Throwable) {}
     }
 
-    /** v2.62 — Channels.getText hi use karo (redirect-following; EPG/Telegram dono covered). */
+    /** v2.71 — EPG/Telegram fetch bhi TiviMate transport (OkHttp) se — panels ka xmltv.php
+     *  bhi HttpURLConnection TLS-fingerprint reject kar sakta hai. */
     private fun getText(url: String, timeoutMs: Int): String =
-        Channels.getText(url, Channels.UA, timeoutMs)
+        Channels.getTextOk(url, Channels.IPTV_UAS[0], timeoutMs)
 
     /** Fetch error ka user-readable reason (lastNote pe dikhta hai). */
     private fun why(e: Throwable): String = when (e) {

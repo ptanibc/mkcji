@@ -8,7 +8,7 @@ on:
         required: false
         default: ""
       version_code:
-        description: "versionCode (optional, default 80) — scheme 70+: v2.60=70, v2.65=75, v2.70=80"
+        description: "versionCode (optional, default 81) — scheme 70+: v2.60=70, v2.65=75, v2.71=81"
         required: false
         default: ""
       version_name:
@@ -54,8 +54,8 @@ jobs:
             TG_HASH="$S_API_HASH"
             TG_TOKEN="$S_BOT_TOKEN"
             KS_PASS="$S_KS_PASS"
-            VCODE="${IN_VCODE:-80}"
-            VNAME="${IN_VNAME:-2.70}"
+            VCODE="${IN_VCODE:-81}"
+            VNAME="${IN_VNAME:-2.71}"
             if [ -n "$S_KS_B64" ]; then echo "$S_KS_B64" | base64 -d > /tmp/release.p12; else rm -f /tmp/release.p12; fi
           fi
           # NOTE: $GITHUB_ENV agle step se active hota hai, isliye yahin local vars se check karo
@@ -123,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V="${VNAME:-2.1}"; VC="${VCODE:-80}"
+          V="${VNAME:-2.1}"; VC="${VCODE:-81}"
           APK="RC-TV-v${V}.apk"; TAG="v${V}"
           [ -f "$APK" ] || { echo "APK nahi mila: $APK"; exit 1; }
           # Isi version ka purana release/tag hata do taaki hamesha latest build hi release me rahe
@@ -150,7 +150,7 @@ jobs:
           TG_CHANNEL_ID: "-1003904890252"
           TG_ADMIN_ID: "1345802943"
         run: |
-          V="${VNAME:-2.1}"; VC="${VCODE:-80}"
+          V="${VNAME:-2.1}"; VC="${VCODE:-81}"
           APK="RC-TV-v${V}.apk"
           # Retry helper — Telegram kabhi-kabhi connection reset deta hai (v2.36 build me ek baar hua tha);
           # 4 koshish, backoff ke sath

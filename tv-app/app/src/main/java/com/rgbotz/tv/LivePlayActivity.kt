@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -416,13 +417,24 @@ class LivePlayActivity : BaseActivity() {
             .setEnableDecoderFallback(true)
         // v2.64 — UA: channel ke apne KODIPROP http-user-agent sabse pehle; IPTV me VLC UA
         // (sflex 'Mi TV' UA ko 302→google block karta hai — v2.63 diagnosis), TV me app UA.
+        // v2.71 — IPTV = TiviMate EXACT playback stack: media3 OkHttpDataSource (TiviMate bhi
+        // OkHttp 5.x se streams khelta hai — dex me okhttp/5.5.1). TV paths (worker/jio/sflex
+        // mirror) DefaultHttpDataSource pe hi — Live TV untouched.
         val hdrUa = c.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-        val http = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(12_000)
-            .setUserAgent(hdrUa ?: playerUa())
-        if (c.headers.isNotEmpty()) http.setDefaultRequestProperties(c.headers.filter { !it.key.equals("User-Agent", true) })
+        val otherHdrs = c.headers.filter { !it.key.equals("User-Agent", true) }
+        val http: androidx.media3.datasource.DataSource.Factory =
+            if (isIptv()) {
+                OkHttpDataSource.Factory(Channels.IPTV_HTTP)
+                    .setUserAgent(hdrUa ?: playerUa())
+                    .setDefaultRequestProperties(otherHdrs)
+            } else {
+                DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(12_000)
+                    .setReadTimeoutMs(12_000)
+                    .setUserAgent(hdrUa ?: playerUa())
+                    .setDefaultRequestProperties(otherHdrs)
+            }
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         // v2.64 — inlineKey PEHLE: ClearKey-URL path ka DRM config ban chuka hota hai
         val plan = if (!inlineKey.isNullOrEmpty()) DrmPlan(C.CLEARKEY_UUID, inlineKey, null)
@@ -450,6 +462,20 @@ class LivePlayActivity : BaseActivity() {
             "hls" -> item.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
         plan?.config?.let { item.setDrmConfiguration(it) }
+        // v2.71 — IPTV Widevine license bhi OkHttp se (TiviMate EXACT — sflex widevine.php
+        // HttpURLConnection TLS-fingerprint reject kar sakta hai). ClearKey paths (inline
+        // JSON / keylicense-URL) pehle se handled. License URL MediaItem config se hi aata hai.
+        if (isIptv() && plan != null && plan.config != null) {
+            val cb = androidx.media3.exoplayer.drm.HttpMediaDrmCallback(
+                plan.config.licenseUri?.toString(), false,
+                OkHttpDataSource.Factory(Channels.IPTV_HTTP).setUserAgent(playerUa())
+            )
+            plan.config.licenseRequestHeaders.forEach { (k, v) -> cb.setKeyRequestProperty(k, v) }
+            val drm = DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(plan.uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .build(cb)
+            factory.setDrmSessionManagerProvider { drm }
+        }
         p.setMediaItem(item.build())
         p.prepare()
         p.playWhenReady = true
@@ -509,13 +535,10 @@ class LivePlayActivity : BaseActivity() {
         if (isIptv() || ch.url.contains("sflex.live")) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
 
     /** ClearKey license URL → JSON {keys:[{kty,k,kid}]} (base64url, sflex keylicense style).
-     *  null = keys nahi mile (UA retry upar handle hota hai). */
+     *  null = keys nahi mile (UA retry upar handle hota hai).
+     *  v2.71 — TiviMate transport: OkHttp (getTextOk), HttpURLConnection nahi. */
     private fun clearKeyJsonFromUrl(url: String): String? {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.connectTimeout = 12_000
-        conn.readTimeout = 12_000
-        conn.setRequestProperty("User-Agent", playerUa())
-        val t = conn.inputStream.bufferedReader().use { it.readText() }
+        val t = Channels.getTextOk(url, playerUa(), 12_000)
         val keys = JSONObject(t).optJSONArray("keys") ?: return null
         val out = JSONArray()
         for (k in 0 until keys.length()) {

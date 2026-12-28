@@ -20,8 +20,8 @@ android {
         applicationId "com.ravi.tgtv"
         minSdk 24
         targetSdk 34
-        versionCode p("versionCode", "80") as Integer
-        versionName p("versionName", "2.70")
+        versionCode p("versionCode", "81") as Integer
+        versionName p("versionName", "2.71")
         buildConfigField "String", "TG_API_ID", "\"${p("tgApiId", "14116809")}\""
         buildConfigField "String", "TG_API_HASH", "\"${p("tgApiHash", "")}\""
         buildConfigField "String", "TG_BOT_X", "\"${xorHex(p("tgBotToken", ""))}\""
@@ -70,6 +70,7 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer-hls:$media3"
     implementation "androidx.media3:media3-exoplayer-dash:$media3"
     implementation "androidx.media3:media3-datasource:$media3"
+    implementation "androidx.media3:media3-datasource-okhttp:$media3"
     implementation "androidx.media3:media3-ui:$media3"
     implementation "org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1"
     implementation "androidx.recyclerview:recyclerview:1.4.0"
