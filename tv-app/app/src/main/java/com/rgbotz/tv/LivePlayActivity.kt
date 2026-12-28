@@ -19,7 +19,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -75,28 +74,8 @@ class LivePlayActivity : BaseActivity() {
     // ---- v2.64: IPTV UA failover + TiviMate-style overlay (sirf IPTV section me) ----
     /** IPTV stream/retry UA index — Channels.IPTV_UAS chain (VLC → app UA → okhttp). */
     private var uaIdx = 0
-    /** TiviMate jaisa 0-9 digit channel-entry (3 digit ya 1.8s timeout pe zap). */
-    private var tmDigits = ""
-    private var digitH: Runnable? = null
     private lateinit var tmPanel: View
-    private lateinit var tmClock: TextView
-    private lateinit var tmNum: TextView
-    private lateinit var tmNumBox: TextView
-    private lateinit var tmLogo: ImageView
-    private lateinit var tmName: TextView
-    private lateinit var tmNow: TextView
-    private lateinit var tmNext: TextView
-    private lateinit var tmProg: ProgressBar
-    private lateinit var tmPause: ImageView
     private val tmHideP = Runnable { tmPanel.visibility = View.GONE }
-    private val tmClockT = object : Runnable {
-        override fun run() {
-            if (section != Channels.IPTV_SERVER) return
-            tmClock.text = Iptv.fmtHM(System.currentTimeMillis())
-            h.postDelayed(this, 20_000)
-        }
-    }
-    private fun isIptv() = section == Channels.IPTV_SERVER
 
     companion object {
         @Volatile var queue: List<Channel> = emptyList()
@@ -130,21 +109,6 @@ class LivePlayActivity : BaseActivity() {
         findViewById<View>(R.id.btnChannels).setOnClickListener { finish() }
         // v2.64 — TiviMate-style IPTV overlay wiring (layout me sab views hain, TV sections me unused)
         tmPanel = findViewById(R.id.tmPanel)
-        tmClock = findViewById(R.id.tmClock)
-        tmNum = findViewById(R.id.tmNum)
-        tmNumBox = findViewById(R.id.tmNumBox)
-        tmLogo = findViewById(R.id.tmLogo)
-        tmName = findViewById(R.id.tmName)
-        tmNow = findViewById(R.id.tmNow)
-        tmNext = findViewById(R.id.tmNext)
-        tmProg = findViewById(R.id.tmProg)
-        tmPause = findViewById(R.id.tmPause)
-        tmPause.setOnClickListener { togglePlay() }
-        if (isIptv()) {
-            controls.visibility = View.GONE          // IPTV me purane buttons nahi — TiviMate banner
-            tmClock.visibility = View.VISIBLE        // TiviMate: clock top-right hamesha
-            h.post(tmClockT)
-        }
         start(queue[index])
     }
 
@@ -160,7 +124,6 @@ class LivePlayActivity : BaseActivity() {
         mirrorTried = false
         mirrorToWorkerDone = false
         uaIdx = 0
-        clearDigits()
         play(c.url)
     }
 
@@ -376,7 +339,7 @@ class LivePlayActivity : BaseActivity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (!json.isNullOrEmpty()) {
                         startPlayer(url, json)
-                    } else if (uaIdx < (if (isIptv()) iptvUaLastIndex() else Channels.IPTV_UAS.lastIndex)) {
+                    } else if (uaIdx < Channels.IPTV_UAS.lastIndex) {
                         uaIdx++; play(url)          // UA block ho sakta hai — chain ka agla
                     } else {
                         loading.visibility = View.GONE
@@ -401,15 +364,6 @@ class LivePlayActivity : BaseActivity() {
             append("Channel ${index + 1}/${queue.size}")
             if (c.category.isNotEmpty()) append(" · ").append(c.category)
             if (playingBackup) append(" · backup stream")
-            // v2.60 — TiviMate player parity: IPTV channel pe EPG "ab chal raha" + next
-            if (section == Channels.IPTV_SERVER) {
-                val now = System.currentTimeMillis()
-                Iptv.programAt(c, now)?.let { p ->
-                    append("\n▶ ").append(Iptv.fmtHM(p.st)).append("–").append(Iptv.fmtHM(p.en))
-                        .append("  ").append(p.t.take(50))
-                    Iptv.programNext(c, p.en)?.let { n -> append("\nNext: ").append(Iptv.fmtHM(n.st)).append("  ").append(n.t.take(40)) }
-                }
-            }
         }
         player?.release()
         val rf = DefaultRenderersFactory(this)
@@ -423,19 +377,12 @@ class LivePlayActivity : BaseActivity() {
         val hdrUa = c.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
         val otherHdrs = c.headers.filter { !it.key.equals("User-Agent", true) }
         val http: androidx.media3.datasource.DataSource.Factory =
-            if (isIptv()) {
-                OkHttpDataSource.Factory(Channels.IPTV_HTTP)
-                    // v2.72 — IPTV: channel-ka-UA + IPTV_PLAY_UAS combined chain (rotation live)
-                    .setUserAgent(iptvUa())
-                    .setDefaultRequestProperties(otherHdrs)
-            } else {
-                DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(12_000)
-                    .setReadTimeoutMs(12_000)
-                    .setUserAgent(hdrUa ?: playerUa())
-                    .setDefaultRequestProperties(otherHdrs)
-            }
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(12_000)
+                .setReadTimeoutMs(12_000)
+                .setUserAgent(hdrUa ?: playerUa())
+                .setDefaultRequestProperties(otherHdrs)
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         // v2.64 — inlineKey PEHLE: ClearKey-URL path ka DRM config ban chuka hota hai
         val plan = if (!inlineKey.isNullOrEmpty()) DrmPlan(C.CLEARKEY_UUID, inlineKey, null)
@@ -463,22 +410,6 @@ class LivePlayActivity : BaseActivity() {
             "hls" -> item.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
         plan?.config?.let { item.setDrmConfiguration(it) }
-        // v2.71 — IPTV Widevine license bhi OkHttp se (TiviMate EXACT — sflex widevine.php
-        // HttpURLConnection TLS-fingerprint reject kar sakta hai). ClearKey paths (inline
-        // JSON / keylicense-URL) pehle se handled. License URL MediaItem config se hi aata hai.
-        if (isIptv() && plan != null && plan.config != null) {
-            val cb = androidx.media3.exoplayer.drm.HttpMediaDrmCallback(
-                plan.config.licenseUri?.toString(), false,
-                // v2.72 — license request bhi stream wale hi chain UA se (VZY widevine.php
-                // 'okhttp/5.5.1' UA par 403 deta hai — live test; TiviMate bhi same UA bhejta hai)
-                OkHttpDataSource.Factory(Channels.IPTV_HTTP).setUserAgent(iptvUa())
-            )
-            plan.config.licenseRequestHeaders.forEach { (k, v) -> cb.setKeyRequestProperty(k, v) }
-            val drm = DefaultDrmSessionManager.Builder()
-                .setUuidAndExoMediaDrmProvider(plan.uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
-                .build(cb)
-            factory.setDrmSessionManagerProvider { drm }
-        }
         p.setMediaItem(item.build())
         p.prepare()
         p.playWhenReady = true
@@ -530,29 +461,9 @@ class LivePlayActivity : BaseActivity() {
 
     // ---------- v2.64: IPTV UA failover + ClearKey-URL + TiviMate overlay ----------
 
-    /** IPTV me UA chain (sflex playlist/server kuch UAs block karta hai — v2.63 diagnosis),
-     *  TV sections me app ka apna UA. Channel ka KODIPROP UA isko override karta hai.
-     *  v2.67 — TV ka sflex.live MIRROR channel bhi IPTV wali UA chain use karta hai
-     *  (sflex 'Mi TV'/Chrome-style UA ko 302→google block karta hai; VLC/okhttp chain proven). */
     private fun playerUa(): String =
-        if (isIptv() || ch.url.contains("sflex.live")) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
+        if (ch.url.contains("sflex.live")) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
 
-    /** v2.72 (IPTV-only 403 fix) — IPTV section ki playback UA chain: channel ka apna
-     *  KODIPROP/EXTVLCOPT UA (jaise VZY ka Chrome) pehle, phir Channels.IPTV_PLAY_UAS pura set.
-     *  Pehle hdrUa set hone par UA rotation dead thi (har attempt par wahi UA → 403 loop).
-     *  SIRF isIptv() me use hota hai — Live TV (worker/jio/sflex mirror) purani
-     *  playerUa() + IPTV_UAS chain se hi chalta hai, untouched. */
-    private fun iptvUaChain(): List<String> {
-        val hdrUa = ch.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-        return (listOfNotNull(hdrUa) + Channels.IPTV_PLAY_UAS).distinct()
-    }
-
-    private fun iptvUa(): String {
-        val chain = iptvUaChain()
-        return chain[uaIdx.coerceIn(0, chain.lastIndex)]
-    }
-
-    private fun iptvUaLastIndex(): Int = iptvUaChain().lastIndex
 
     /** ClearKey license URL → JSON {keys:[{kty,k,kid}]} (base64url, sflex keylicense style).
      *  null = keys nahi mile (UA retry upar handle hota hai).
@@ -572,83 +483,20 @@ class LivePlayActivity : BaseActivity() {
         return JSONObject().put("type", "temporary").put("keys", out).toString()
     }
 
-    // ---------- TiviMate-style IPTV player banner (sirf IPTV section) ----------
-
-    /** TiviMate banner: [number] [logo] [name / now + progress / next] + pause, clock top-right. */
-    private fun showTm() {
-        if (!isIptv()) return
-        val now = System.currentTimeMillis()
-        tmNumBox.text = "${index + 1}"
-        tmName.text = ch.name
-        LiveLogo.load(tmLogo, ch.logo)
-        val p = Iptv.programAt(ch, now)
-        if (p != null) {
-            tmNow.text = "${Iptv.fmtHM(p.st)} - ${Iptv.fmtHM(p.en)}   ${p.t.take(48)}"
-            tmProg.max = ((p.en - p.st) / 1000).toInt().coerceAtLeast(1)
-            tmProg.progress = ((now - p.st) / 1000).toInt().coerceIn(0, tmProg.max)
-            val nx = Iptv.programNext(ch, p.en)
-            tmNext.text = if (nx != null) "Next  ${Iptv.fmtHM(nx.st)}   ${nx.t.take(48)}" else ""
-        } else {
-            tmNow.text = "No information"
-            tmProg.max = 1
-            tmProg.progress = 0
-            tmNext.text = ""
-        }
-        tmPanel.visibility = View.VISIBLE
-        h.removeCallbacks(tmHideP)
-        h.postDelayed(tmHideP, 6000)
-        tmPause.requestFocus()
-    }
-
     private fun hideTm() {
         tmPanel.visibility = View.GONE
         h.removeCallbacks(tmHideP)
-    }
-
-    /** Remote 0-9 → channel number entry (TiviMate): 3 digit poore ya 1.8s shaant pe zap. */
-    private fun digit(d: Int) {
-        if (!isIptv()) return
-        if (tmDigits.length >= 3) clearDigits()
-        tmDigits += d.toString()
-        tmNum.text = tmDigits
-        tmNum.visibility = View.VISIBLE
-        digitH?.let { h.removeCallbacks(it) }
-        if (tmDigits.length >= 3) zapToNum()
-        else {
-            val r = Runnable { zapToNum() }
-            digitH = r
-            h.postDelayed(r, 1800)
-        }
-    }
-
-    private fun clearDigits() {
-        digitH?.let { h.removeCallbacks(it) }
-        digitH = null
-        tmDigits = ""
-        tmNum.visibility = View.GONE
-    }
-
-    private fun zapToNum() {
-        val n = tmDigits.toIntOrNull()
-        clearDigits()
-        if (n == null || queue.isEmpty()) return
-        index = (n - 1).coerceIn(0, queue.size - 1)
-        errorPanel.visibility = View.GONE
-        start(queue[index])
-        showTm()
     }
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             loading.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
             if (state == Player.STATE_READY) {
-                if (isIptv()) showTm()   // v2.64 — TiviMate banner (6s auto-hide) + clock
-                else { controls.visibility = View.VISIBLE; btnPlay.requestFocus(); poke() }
+                controls.visibility = View.VISIBLE; btnPlay.requestFocus(); poke()
             }
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
-            tmPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onPlayerError(error: PlaybackException) {
             // v2.57 — AUTO SERVER SWITCH (user: "same channel ek me na chale to auto switch
@@ -659,10 +507,8 @@ class LivePlayActivity : BaseActivity() {
             // ke static URLs hain, worker/backup/cross-server chain unpe lagoo hi nahi.
             // v2.67 — sflex.live MIRROR channels (TV tab me) bhi isi UA failover chain me:
             // sflex kuch UAs (Mi TV/Chrome-style) ko 302→google block karta hai.
-            if (isIptv() || sflexMirror) {
-                // v2.72 — IPTV apni lambi chain (iptvUaChain) poora try karta hai; sflex mirror
-                // (Live TV) purani IPTV_UAS bound se hi — untouched
-                if (uaIdx < (if (isIptv()) iptvUaLastIndex() else Channels.IPTV_UAS.lastIndex)) {
+            if (sflexMirror) {
+                if (uaIdx < Channels.IPTV_UAS.lastIndex) {
                     uaIdx++
                     loadingText.text = "${ch.name} — doosre player UA se try kar rahe hain…"
                     play(ch.url)
@@ -673,7 +519,7 @@ class LivePlayActivity : BaseActivity() {
                     uaIdx = 0
                     loadingText.text = "${ch.name} — backup playlist se try kar rahe hain…"
                     play(ch.backup)
-                } else if (sflexMirror && !mirrorToWorkerDone) {
+                } else if (!mirrorToWorkerDone) {
                     // v2.68 — sflex MIRROR fail: ASLI worker chain pe wapas (v2.67 me yahan
                     // DEAD-END tha — mirror fail to channel pakka mar jata tha, worker kabhi
                     // try nahi hota tha. Ab mirror = sirf fallback, worker hi primary hai.)
@@ -689,12 +535,9 @@ class LivePlayActivity : BaseActivity() {
                     freshRetry()
                 } else {
                     val msg = error.cause?.message ?: error.errorCodeName
-                    // v2.72 — IPTV: error me kitne UA try hue + last UA dikhe (asli wajah
-                    // samajhne ke liye: "Response code: 403" + kaunsa UA). Live TV text same.
-                    val uaNote = if (isIptv()) "\n(${iptvUaChain().size} UA try kiye, last: ${iptvUa()})" else ""
                     loading.visibility = View.GONE
                     hideTm()
-                    errorText.text = "${ch.name} nahi chal raha\n" + msg + uaNote
+                    errorText.text = "${ch.name} nahi chal raha\n" + msg
                     errorPanel.visibility = View.VISIBLE
                     findViewById<View>(R.id.btnRetry).requestFocus()
                     Report.send("iptv_${ch.name}".replace(" ", "_"), "IPTV nahi chala: ${ch.name}", msg)
@@ -735,17 +578,9 @@ class LivePlayActivity : BaseActivity() {
         loading.visibility = View.VISIBLE
         App.inst.io.launch {
             val fresh = try {
-                if (isIptv()) {
-                    // v2.65 — IPTV: playlists dobara fetch (fresh token URLs + casing fallback)
-                    // — SERVERS[3] ke sources khali hain, Channels.fetch 0 channels deta
-                    Iptv.fetch(this@LivePlayActivity).firstOrNull { f ->
-                        f.name.equals(ch.name, ignoreCase = true)
-                    }
-                } else {
-                    val srv = Channels.SERVERS[section.coerceIn(0, Channels.SERVERS.lastIndex)]
-                    Channels.fetch(srv).firstOrNull { f ->
-                        (ch.id.isNotEmpty() && f.id == ch.id) || f.name.equals(ch.name, ignoreCase = true)
-                    }
+                val srv = Channels.SERVERS[section.coerceIn(0, Channels.SERVERS.lastIndex)]
+                Channels.fetch(srv).firstOrNull { f ->
+                    (ch.id.isNotEmpty() && f.id == ch.id) || f.name.equals(ch.name, ignoreCase = true)
                 }
             } catch (_: Throwable) { null }
             runOnUiThread {
@@ -779,10 +614,9 @@ class LivePlayActivity : BaseActivity() {
         loadingText.text = "${ch.name} — dusre server me dhoond rahe hain…"
         loading.visibility = View.VISIBLE
         App.inst.io.launch {
-            // section-guard: TV channel sirf TV servers (0 until IPTV) me, IPTV channel sirf IPTV me
+            // section-guard: TV channel sirf TV servers (0..TV_SERVER_LAST) me
             val cur = section.coerceIn(0, Channels.SERVERS.lastIndex)
-            val range = if (cur == Channels.IPTV_SERVER) intArrayOf(Channels.IPTV_SERVER)
-                        else IntArray(Channels.IPTV_SERVER) { it }  // v2.53 — Live TV alag, IPTV me cross-search nahi
+            val range = 0..Channels.TV_SERVER_LAST
             var found: Channel? = null
             for (i in range) {
                 if (i == cur) continue
@@ -844,43 +678,13 @@ class LivePlayActivity : BaseActivity() {
             val k = e.keyCode
             when (k) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { togglePlay(); return true }
-                KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play(); if (isIptv()) showTm(); return true }
-                KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); if (isIptv()) showTm() else showControls(); return true }
-                KeyEvent.KEYCODE_MEDIA_NEXT -> { zap(1); if (isIptv()) showTm(); return true }
-                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { zap(-1); if (isIptv()) showTm(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play(); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); showControls(); return true }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { zap(1); return true }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { zap(-1); return true }
                 KeyEvent.KEYCODE_MENU -> { finish(); return true }
             }
             if (errorPanel.visibility == View.VISIBLE) return super.dispatchKeyEvent(e) // dialog ke buttons apni nav
-            // v2.64 — IPTV (TiviMate mode): 0-9 digit channel-entry, UP/DOWN zap + banner,
-            // OK banner toggle (focused pause-button ka click pehle), LEFT/RIGHT banner.
-            if (isIptv()) {
-                val d = when (k) {
-                    KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> 0
-                    KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> 1
-                    KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> 2
-                    KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> 3
-                    KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> 4
-                    KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> 5
-                    KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> 6
-                    KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> 7
-                    KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> 8
-                    KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> 9
-                    else -> -1
-                }
-                if (d >= 0) { digit(d); return true }
-                when (k) {
-                    KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); showTm(); return true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { zap(1); showTm(); return true }
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                        if (tmDigits.isNotEmpty()) zapToNum()
-                        else if (currentFocus === tmPause) return super.dispatchKeyEvent(e) // pause click
-                        else if (tmPanel.visibility == View.VISIBLE) hideTm() else showTm()
-                        return true
-                    }
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { showTm(); return true }
-                }
-                return super.dispatchKeyEvent(e)
-            }
             when (k) {
                 KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { zap(1); return true }
@@ -899,9 +703,6 @@ class LivePlayActivity : BaseActivity() {
     override fun onBackPressed() {
         when {
             errorPanel.visibility == View.VISIBLE -> finish()
-            // v2.64 — IPTV: pehle digit entry clear, phir banner hide, last me exit (TiviMate jaisa)
-            isIptv() && tmDigits.isNotEmpty() -> clearDigits()
-            isIptv() && tmPanel.visibility == View.VISIBLE -> hideTm()
             controls.visibility == View.VISIBLE && player?.isPlaying == true -> controls.visibility = View.GONE
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
