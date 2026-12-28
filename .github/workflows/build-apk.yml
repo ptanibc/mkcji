@@ -54,8 +54,8 @@ jobs:
             TG_HASH="$S_API_HASH"
             TG_TOKEN="$S_BOT_TOKEN"
             KS_PASS="$S_KS_PASS"
-            VCODE="${IN_VCODE:-12}"
-            VNAME="${IN_VNAME:-2.2}"
+            VCODE="${IN_VCODE:-17}"
+            VNAME="${IN_VNAME:-2.65}"
             if [ -n "$S_KS_B64" ]; then echo "$S_KS_B64" | base64 -d > /tmp/release.p12; else rm -f /tmp/release.p12; fi
           fi
           # NOTE: $GITHUB_ENV agle step se active hota hai, isliye yahin local vars se check karo
