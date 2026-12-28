@@ -19,6 +19,43 @@
                 android:background="@drawable/btn_round" android:padding="10dp" android:src="@drawable/ic_next" android:focusable="true" android:clickable="true"/>
         </LinearLayout>
     </FrameLayout>
+    <!-- v2.64 — TiviMate-style IPTV player overlay (sirf IPTV section me code use karta hai) -->
+    <TextView android:id="@+id/tmClock" style="@style/T.B" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|end" android:layout_marginTop="16dp" android:layout_marginEnd="38dp"
+        android:textColor="#FFFFFFFF" android:textSize="22sp" android:shadowColor="#99000000" android:shadowDx="0"
+        android:shadowDy="2" android:shadowRadius="6" android:visibility="gone"/>
+    <TextView android:id="@+id/tmNum" style="@style/T.B" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|start" android:layout_marginTop="16dp" android:layout_marginStart="38dp"
+        android:background="@drawable/pill_dark" android:paddingStart="18dp" android:paddingEnd="18dp"
+        android:paddingTop="7dp" android:paddingBottom="7dp" android:textColor="#FFFFFFFF" android:textSize="20sp"
+        android:shadowColor="#99000000" android:shadowDx="0" android:shadowDy="2" android:shadowRadius="6" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/tmPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:orientation="vertical" android:background="@drawable/tm_panel" android:visibility="gone">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:paddingStart="26dp" android:paddingEnd="26dp" android:paddingTop="15dp" android:paddingBottom="17dp">
+            <TextView android:id="@+id/tmNumBox" style="@style/T.B" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:minWidth="50dp" android:gravity="center" android:background="@drawable/tm_numbox"
+                android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="9dp" android:paddingBottom="9dp"
+                android:textColor="#FFFFFFFF" android:textSize="19sp"/>
+            <ImageView android:id="@+id/tmLogo" android:layout_width="46dp" android:layout_height="46dp"
+                android:layout_marginStart="16dp" android:scaleType="fitCenter"/>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="16dp" android:orientation="vertical">
+                <TextView android:id="@+id/tmName" style="@style/T.B" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textColor="#FFFFFFFF" android:textSize="17sp" android:maxLines="1" android:ellipsize="end"/>
+                <TextView android:id="@+id/tmNow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp" android:textColor="#FFD8D8DC" android:textSize="12.5sp" android:maxLines="1" android:ellipsize="end"/>
+                <ProgressBar android:id="@+id/tmProg" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent"
+                    android:layout_height="4dp" android:layout_marginTop="7dp" android:max="100" android:progress="0"
+                    android:progressDrawable="@drawable/tm_prog"/>
+                <TextView android:id="@+id/tmNext" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp" android:textColor="@color/sub" android:textSize="12sp" android:maxLines="1" android:ellipsize="end"/>
+            </LinearLayout>
+            <ImageView android:id="@+id/tmPause" android:layout_width="46dp" android:layout_height="46dp" android:layout_marginStart="14dp"
+                android:background="@drawable/btn_round" android:padding="11dp" android:src="@drawable/ic_pause"
+                android:focusable="true" android:clickable="true"/>
+        </LinearLayout>
+    </LinearLayout>
     <LinearLayout android:id="@+id/loading" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center"
         android:background="@drawable/pill_dark" android:gravity="center_vertical" android:orientation="horizontal" android:padding="12dp" android:visibility="gone">
         <ProgressBar android:layout_width="26dp" android:layout_height="26dp" android:indeterminateTint="@color/acc"/>

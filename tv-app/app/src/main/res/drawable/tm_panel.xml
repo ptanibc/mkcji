@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v2.64 — TiviMate IPTV banner ka bottom panel: dark, upar se rounded -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#EE101014"/>
+    <corners android:topLeftRadius="18dp" android:topRightRadius="18dp"/>
+</shape>
