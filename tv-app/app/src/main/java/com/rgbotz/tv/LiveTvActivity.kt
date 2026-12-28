@@ -82,6 +82,10 @@ class LServer(val name: String, val sources: List<String>, val worker: String = 
  */
 object Channels {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    // v2.63 — sflex jaise playlist servers "Mi TV" UA ko 302→google.com se BLOCK karte hain
+    // (TiviMate isi liye chalta hai, humara fetch nahi). VLC UA pe dono sflex playlists +
+    // streams verified. fetchStatic pehla non-empty result tak candidates try karta hai.
+    val IPTV_UAS = listOf("VLC/3.0.21", UA, "okhttp/4.12.0")
     const val IPTV_SERVER = 3          // SERVERS index — IPTV tile isi ko seedha kholta hai
     const val TV_SERVER_LAST = 2       // TV section ka last index (0..2); IPTV alag section hai
     private const val CACHE_V = 7      // cache schema — badne par purane (dead-URL) caches skip
@@ -212,22 +216,35 @@ object Channels {
     }
 
     /** Purane servers: har source apna future (M3U/JSON fetch() khud pehchan leta hai).
-     *  v2.62 — exception ab swallow nahi: Iptv.fetch ka lastNote user ko ASLI wajah dikhayega. */
+     *  v2.62 — exception ab swallow nahi: Iptv.fetch ka lastNote user ko ASLI wajah dikhayega.
+     *  v2.63 — UA CANDIDATES (IPTV_UAS): sflex "Mi TV" UA ko 302→google block karta hai;
+     *  VLC UA se 1001 channels. DNS/timeout pe candidates skip (UA se farak nahi padta). */
     private fun fetchStatic(server: LServer): List<Channel> {
         val futures = server.sources.map { s ->
             fetchPool.submit(Callable<List<Channel>> {
-                // 30s: bade/dynamic M3U generators (playlist.php) 12s me nahi aate the
-                val text = getText(s, UA, 30_000)
-                // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
-                if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
-                    // India-only filter sirf iptv-org pe (tvg-id country) — user playlists untouched
-                    val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text
-                    parseM3U(filtered)
-                } else parse(text).mapNotNull { map(it, server.worker) }
+                var parsed: List<Channel> = emptyList()
+                var lastErr: Throwable? = null
+                for (ua in IPTV_UAS) {
+                    try {
+                        val text = getText(s, ua, 20_000)
+                        // M3U pehchano (sflex + iptv-org), warna JSON (npoint / workers / jiotv.json)
+                        parsed = if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
+                            val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text
+                            parseM3U(filtered)
+                        } else parse(text).mapNotNull { map(it, server.worker) }
+                        if (parsed.isNotEmpty()) break
+                    } catch (e: Throwable) {
+                        lastErr = e
+                        if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException) break
+                    }
+                }
+                if (parsed.isEmpty())
+                    throw (lastErr ?: java.io.IOException("saare UA try kiye — 0 channels (khali/HTML/redirect)"))
+                parsed
             })
         }
         val raw = ArrayList<Channel>()
-        for (f in futures) try { raw.addAll(f.get(60, TimeUnit.SECONDS)) } catch (e: Throwable) {
+        for (f in futures) try { raw.addAll(f.get(120, TimeUnit.SECONDS)) } catch (e: Throwable) {
             if (server.sources.size == 1) throw (e.cause ?: e)   // IPTV single-source: wajah upar jaye
         }
         return raw

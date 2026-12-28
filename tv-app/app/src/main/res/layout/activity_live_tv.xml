@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/bg_app">
+    <!-- v2.63 — guideBox PEHLE (root ka first child): pehle ye last child tha → loading/
+         empty pills ke UPAR chadh jata tha → IPTV click pe fetch ke dauraan poora BLANK
+         dikhta tha. Ab guide niche, pills/footer uske upar render hote hain. -->
+    <FrameLayout android:id="@+id/guideBox" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="45dp" android:layout_marginEnd="45dp"
         android:layout_marginTop="22dp" android:orientation="vertical">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="bottom" android:orientation="horizontal">
@@ -46,8 +50,6 @@
             </LinearLayout>
         </FrameLayout>
     </LinearLayout>
-    <!-- v2.60 — IPTV (TiviMate-style) EPG guide: full-screen overlay, TV grid ko replace karta hai -->
-    <FrameLayout android:id="@+id/guideBox" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone"/>
     <TextView android:id="@+id/footer" style="@style/T.Sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
         android:layout_marginBottom="5dp" android:gravity="center" android:text="Support &amp; Love ♥ Ravi" android:textSize="10sp" android:alpha="0.8"/>
 </FrameLayout>
