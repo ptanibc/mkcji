@@ -416,7 +416,9 @@ class IptvPlaybackActivity : BaseActivity() {
                 val msg = error.cause?.message ?: error.errorCodeName
                 // v2.72 — IPTV: error me kitne UA try hue + last UA dikhe (asli wajah
                 // samajhne ke liye: "Response code: 403" + kaunsa UA).
-                val uaNote = "\n(${iptvUaChain().size} UA try kiye, last: ${iptvUa()})"
+                val fail = IptvNet.lastFailure
+                val uaNote = "\n(${iptvUaChain().size} UA try kiye, last: ${iptvUa()})" +
+                    (if (fail.isNotEmpty()) "\nfail: $fail" else "")
                 loading.visibility = View.GONE
                 hideTm()
                 errorText.text = "${ch.name} nahi chal raha\n" + msg + uaNote

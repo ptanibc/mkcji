@@ -41,11 +41,27 @@ object IptvNet {
     )
     /** v2.71 — TiviMate-EXACT OkHttp client (playlist + stream + license sab isi se).
      *  v2.74 — library ab ASLI okhttp 5.5.1 hai (TiviMate dex wali): UA string + TLS fingerprint
-     *  dono match — okhttp-android AAR compileSdk-37 maangta tha isliye okhttp-jvm classes. */
+     *  dono match. v2.75 — okhttp-android 5.5.1 (TiviMate ka EXACT artifact, AndroidPlatform:
+     *  session tickets + cleartext policy) — iske liye compileSdk 37 (TiviMate jaisa).
+     *  v2.75 — EventListener: last failed request ka host+code yaad rakhta hai (error panel me
+     *  dikhata hai — pata chalta hai 403/451 KIS hop par: sflex panel / jio CDN / license). */
+    @Volatile var lastFailure: String = ""
+
     val IPTV_HTTP: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
         .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .eventListener(object : okhttp3.EventListener() {
+            override fun responseHeadersEnd(call: okhttp3.Call, response: okhttp3.Response) {
+                if (!response.isSuccessful) {
+                    lastFailure = call.request().url.host + " HTTP " + response.code
+                }
+            }
+
+            override fun callFailed(call: okhttp3.Call, e: java.io.IOException) {
+                lastFailure = call.request().url.host + " " + (e.message ?: e.javaClass.simpleName)
+            }
+        })
         .build()
     fun getTextOk(url: String, ua: String, timeoutMs: Int = 20_000): String {
         val client = IPTV_HTTP.newBuilder()
