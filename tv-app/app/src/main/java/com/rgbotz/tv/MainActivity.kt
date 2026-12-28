@@ -38,14 +38,14 @@ class MainActivity : BaseActivity() {
         findViewById<View>(R.id.tileVideos).setOnClickListener { Nav.browse(this, "videos") }
         findViewById<View>(R.id.tileMusic).setOnClickListener { startActivity(Intent(this, MusicActivity::class.java)) }
         findViewById<View>(R.id.tilePhotos).setOnClickListener { Nav.browse(this, "photos") }
-        // IPTV tile (TV tile ke left): v2.70 — TiviMate-STYLE USER-DRIVEN IPTV (LiveTvActivity ka
-        // IPTV section): sidebar (Search/★Favourites/groups) + EPG guide + IN-APP add/remove
+        // IPTV tile (TV tile ke left): v2.70 — TiviMate-STYLE USER-DRIVEN IPTV; v2.73 se apna
+        // activity (IptvBrowseActivity — Live TV se alag): sidebar + EPG guide + IN-APP add/remove
         // playlist (TiviMate dialog: M3U | Xtream) + user ki APNI playlists. Purana module
         // (com.rctv.iptv) me add/remove tha hi nahi aur user playlist wahan aati hi nahi thi —
         // user: "ap me hi add or remove playlist dalo is app jesa ui/ux rakho".
         // Live TV (0..2 tabs) untouched — wahi tile, wahi player.
         findViewById<View>(R.id.tileIPTV).setOnClickListener {
-            startActivity(Intent(this, LiveTvActivity::class.java).putExtra("server", Channels.IPTV_SERVER))
+            startActivity(Intent(this, IptvBrowseActivity::class.java))
         }
         findViewById<View>(R.id.tileTV).setOnClickListener { startActivity(Intent(this, LiveTvActivity::class.java)) }
         findViewById<View>(R.id.chipRefresh).setOnClickListener {

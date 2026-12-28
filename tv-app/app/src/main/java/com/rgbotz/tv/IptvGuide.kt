@@ -37,7 +37,7 @@ import java.util.Locale
  *  - Time header: "Sun, 27 Dec, 7:22 pm" + 30-min slots
  *  - EPG grid: channel rows (number+logo+name) LEFT, program blocks RIGHT — vertical sync dono
  *    RecyclerViews, horizontal sync header↔rows, ab-current blue line
- * Playback: row click → LivePlayActivity (existing IPTV player path).
+ * Playback: row click → IptvPlaybackActivity (IPTV ka apna player, v2.73).
  */
 @UnstableApi
 class IptvGuide(
@@ -380,7 +380,7 @@ class IptvGuide(
             val ch = chans[i]
             h.num.text = (i + 1).toString()
             h.name.text = ch.name
-            LiveLogo.load(h.logo, ch.logo)
+            IptvLogo.load(h.logo, ch.logo)
             h.itemView.isFocusable = true
             h.itemView.isClickable = true
             h.itemView.setOnFocusChangeListener { v, f ->
@@ -516,7 +516,7 @@ class IptvGuide(
     /** TiviMate jaisa top preview — non-DRM channel chalega (muted), warna logo. */
     private fun preview(ch: Channel) {
         pvLogo.setImageDrawable(null)
-        LiveLogo.load(pvLogo, ch.logo)
+        IptvLogo.load(pvLogo, ch.logo)
         val old = player
         old?.release()
         player = null
@@ -526,7 +526,7 @@ class IptvGuide(
                 .setAllowCrossProtocolRedirects(true)
                 .setConnectTimeoutMs(8_000)
                 .setReadTimeoutMs(8_000)
-                .setUserAgent(Channels.UA)
+                .setUserAgent(IptvNet.UA)
             if (ch.headers.isNotEmpty()) http.setDefaultRequestProperties(ch.headers)
             val p = ExoPlayer.Builder(act)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(http))
@@ -552,7 +552,7 @@ class IptvGuide(
             player = p
             pv.player = p
             pvLogo.setImageDrawable(null)
-            LiveLogo.load(pvLogo, ch.logo)
+            IptvLogo.load(pvLogo, ch.logo)
         } catch (_: Throwable) { pv.player = null }
     }
 

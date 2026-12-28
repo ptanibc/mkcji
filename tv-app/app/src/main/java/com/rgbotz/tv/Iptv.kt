@@ -30,7 +30,7 @@ class IptvProg(val st: Long, val en: Long, val t: String)
  *  - Bot DM (TV pe typing mushkil isliye): /iptv add <m3u-url> | /iptv xtream <host> <user>
  *    <pass> | /iptv epg <xmltv-url> | /iptv del <naam> | /iptv list | /iptv clear
  * M3U/Xtream(get.php) parse Channels.parseM3U pipeline se hi (groups, logos, #KODIPROP
- * headers/license sab) — playback LivePlayActivity ka existing IPTV path (section 4).
+ * headers/license sab) — playback IptvPlaybackActivity (v2.73: IPTV ka apna player).
  * EPG = XMLTV (xmltv_url): card pe "ab chal raha" (title + next) dikhta hai.
  *
  * v2.65 — add/remove option YAHIN RAHEGA (user: "Built in nahi chahiye add remove wala option
@@ -69,7 +69,7 @@ object Iptv {
         App.inst.prefs.iptvPls = a.toString()
     }
 
-    // ---------------- fetch — har playlist Channels.fetch/parseM3U pipeline se ----------------
+    // ---------------- fetch — har playlist IptvNet.fetch/parseM3U pipeline se (v2.73: Live TV se alag) ----------------
 
     private val pool = Executors.newFixedThreadPool(4)
 
@@ -80,9 +80,9 @@ object Iptv {
         val futs = pls.map { pl ->
             pl to pool.submit(Callable<Pair<List<Channel>, String>> {
                 try {
-                    // v2.65 — LServer(sources=urlVariants) → primary + casing-variant fallback;
+                    // v2.65 — sources=urlVariants → primary + casing-variant fallback;
                     // fetchStatic har source ka future alag chalata hai, 404 wala silently skip
-                    val l = Channels.fetch(LServer(pl.name, urlVariants(pl.url))).map { ch ->
+                    val l = IptvNet.fetch(urlVariants(pl.url)).map { ch ->
                         // Channel data-class nahi hai — seedha naya bana ke playlist tag lagao
                         Channel(ch.id, ch.name, ch.logo, ch.category, ch.url, ch.backup,
                             ch.headers, ch.license, ch.licenseHeaders, ch.mime, pl.name)
@@ -411,7 +411,7 @@ object Iptv {
     /** v2.71 — EPG/Telegram fetch bhi TiviMate transport (OkHttp) se — panels ka xmltv.php
      *  bhi HttpURLConnection TLS-fingerprint reject kar sakta hai. */
     private fun getText(url: String, timeoutMs: Int): String =
-        Channels.getTextOk(url, Channels.IPTV_UAS[0], timeoutMs)
+        IptvNet.getTextOk(url, IptvNet.IPTV_UAS[0], timeoutMs)
 
     /** Fetch error ka user-readable reason (lastNote pe dikhta hai). */
     private fun why(e: Throwable): String = when (e) {

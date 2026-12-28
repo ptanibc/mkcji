@@ -47,6 +47,11 @@
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
         <activity android:name=".LivePlayActivity" android:exported="false" android:screenOrientation="landscape"
             android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
+        <!-- v2.73 — IPTV Live TV se ALAG: apna browse screen + apna player (Live TV files untouched) -->
+        <activity android:name=".IptvBrowseActivity" android:exported="false" android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
+        <activity android:name=".IptvPlaybackActivity" android:exported="false" android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|screenSize|smallestScreenSize|screenLayout|orientation|uiMode" />
         <!-- Naya IPTV module (com.rctv.iptv): TiviMate-style UI + player, built-in sflex
              playlists, ClearKey pre-fetch (blank screen fix), UA rotation (403 fix),
              multi-server failover, 6h background sync. Manual playlist add NAHI hai. -->
