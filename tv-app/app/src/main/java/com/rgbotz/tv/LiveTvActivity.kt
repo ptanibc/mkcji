@@ -91,7 +91,8 @@ object Channels {
     val IPTV_UAS = listOf("okhttp/5.5.1", "VLC/3.0.21", "okhttp/4.12.0", DESKTOP_UA)
     /** v2.72 (IPTV-only 403 fix) — SIRF IPTV section ki PLAYBACK UA chain. Live TV (worker/
      *  jio / sflex mirror) aur playlist fetch purani IPTV_UAS se hi chalta rahega — untouched.
-     *  Live test 2026-12-28: sflex VZY panel 'okhttp/*' ko 403 deta hai (Chrome/VLC OK), aur
+     *  Live test 2026-12-28: sflex VZY panel 'okhttp' family UA (okhttp/5.5.1, okhttp/4.12.0) ko 403 deta hai
+     *  (Chrome/VLC OK), aur
      *  Jio CDN par wo UAs try hi nahi ho rahe the jo chal sakte hain (TiviMate/6.0.0, plaYtv).
      *  Rotation har channel par is poori chain ko try karti hai (LivePlayActivity.iptvUaChain). */
     val IPTV_PLAY_UAS = listOf(

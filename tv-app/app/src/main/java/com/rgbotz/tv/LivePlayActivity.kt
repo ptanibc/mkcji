@@ -470,7 +470,7 @@ class LivePlayActivity : BaseActivity() {
             val cb = androidx.media3.exoplayer.drm.HttpMediaDrmCallback(
                 plan.config.licenseUri?.toString(), false,
                 // v2.72 — license request bhi stream wale hi chain UA se (VZY widevine.php
-                // 'okhttp/*' UA par 403 deta hai — live test; TiviMate bhi same UA bhejta hai)
+                // 'okhttp/5.5.1' UA par 403 deta hai — live test; TiviMate bhi same UA bhejta hai)
                 OkHttpDataSource.Factory(Channels.IPTV_HTTP).setUserAgent(iptvUa())
             )
             plan.config.licenseRequestHeaders.forEach { (k, v) -> cb.setKeyRequestProperty(k, v) }
