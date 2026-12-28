@@ -103,7 +103,14 @@ object Channels {
     const val WORKER_GEO = "https://geolive.streamxlive.workers.dev"
     /** v2.68 — resolve chain ka order: apna worker resolveWorker khud pehle lagata hai. */
     val WORKERS_ALL = listOf(WORKER_PLUS, WORKER_INPLEX, WORKER_GEO, WORKER_PLUS_OLD)
-    const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio CDN ka known-good UA
+    const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio LIST API ka UA
+    // v2.69 — +PlusTV APK se DECOMPILE karke mila: wo worker-call AUR jio.com playback DONO me
+    // ye EXACT Chrome UA bhejti hai (OkHttp interceptor: jio.com → Chrome/150 Pixel 9 + Cookie;
+    // worker ?id= request pe bhi yahi UA). InPlex+ APK me bhi plaYtv UA hai hi nahi (per-host
+    // UAs: Chrome/TiviMate/SunNXT). RC-TV ka purana Mi-TV/plaYtv UA isi liye ab worker/jio
+    // playback me reject ho raha tha (3no apps chale, RC-TV nahi). Ye UA teeno working apps ka
+    // PROVEN config hai — Live TV playback isi ko use karega (IPTV apni chain pe hi rahega).
+    const val CHROME_UA = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36"
 
     // v2.42 — JioTV LIVE channel list (reference JioTV+ Flutter app ka exact flow): har session
     // pe getMobileChannelList se fresh stream URLs aate hain (Jio ke naye Akamai token-auth

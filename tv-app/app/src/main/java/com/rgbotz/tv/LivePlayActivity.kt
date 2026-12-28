@@ -254,7 +254,10 @@ class LivePlayActivity : BaseActivity() {
                 val conn = URL("$w?id=$cid").openConnection() as HttpURLConnection
                 conn.connectTimeout = 12_000
                 conn.readTimeout = 12_000
-                conn.setRequestProperty("User-Agent", Channels.UA)
+                // v2.69 — +PlusTV APK ka EXACT UA (decompiled): worker ?id= call pe Chrome/150
+                // Pixel 9. Purana Mi-TV UA (Channels.UA) streamxyash workers/networks pe block
+                // ho sakta tha — 3no working apps isi Chrome UA se call karte hain.
+                conn.setRequestProperty("User-Agent", Channels.CHROME_UA)
                 val t = conn.inputStream.bufferedReader().use { it.readText() }
                 // footer-tolerant parse: sirf pehle '[' se last ']' tak ka JSON hissa
                 val i = t.indexOf('['); val j = t.lastIndexOf(']')
@@ -278,8 +281,11 @@ class LivePlayActivity : BaseActivity() {
                     if (raw.startsWith("http")) {
                         val headers = HashMap<String, String>()
                         o.optString("cookie").takeIf { it.isNotEmpty() && it != "null" }?.let { headers["Cookie"] = it }
+                        // v2.69 — jio.com playback UA = +PlusTV APK ka EXACT Chrome UA (decompiled
+                        // interceptor: jio.com → Chrome/150 Pixel 9 + Cookie). plaYtv UA Akamai pe
+                        // ab reject ho raha hoga — 3no working apps Chrome UA se hi chalte hain.
                         if (raw.contains("jio.com") && headers.none { it.key.equals("User-Agent", true) })
-                            headers["User-Agent"] = Channels.JIO_UA
+                            headers["User-Agent"] = Channels.CHROME_UA
                         // all_keys PEHLE (video+audio), phir kid:key, phir jiotv-keys-byid
                         val allk = o.optString("all_keys").takeIf { it.isNotEmpty() && it != "null" && it.contains(':') } ?: ""
                         val kid = o.optString("keyId").takeIf { it.isNotEmpty() && it != "null" }
