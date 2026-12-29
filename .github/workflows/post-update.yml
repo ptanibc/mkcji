@@ -100,7 +100,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          jq -n --arg c "${CH_ID:-0}" --arg d "${DM_ID:-0}" --arg v "${UPD_CODE:-0}" \
+          # caption me TGTV-UPDATE code na ho to pichhla channel_code rakho (0 overwrite mat karo)
+          PREV_CODE=0
+          [ -f .github/update-state.json ] && PREV_CODE=$(jq -r '.channel_code // 0' .github/update-state.json)
+          KEEP_CODE=${UPD_CODE:-0}; [ "${KEEP_CODE}" = "0" ] && KEEP_CODE="${PREV_CODE}"
+          jq -n --arg c "${CH_ID:-0}" --arg d "${DM_ID:-0}" --arg v "${KEEP_CODE}" \
             '{channel_msg: ($c|tonumber), dm_msg: ($d|tonumber), channel_code: ($v|tonumber)}' > .github/update-state.json
           git config user.name "rc-post-bot"
           git config user.email "bot@rctv.local"

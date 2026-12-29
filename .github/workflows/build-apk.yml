@@ -234,7 +234,8 @@ jobs:
           if [ "${OLD_DM:-0}" != "0" ] && [ "${OLD_DM}" != "${NEW_DM_MSG:-0}" ]; then delmsg "$TG_ADMIN_ID" "$OLD_DM"; fi
           # naya state likho aur repo me save kar do (fail hua to build nahi rukega)
           # channel_code = is post ke caption ka versionCode — agli build ka guard isi se compare hota hai
-          jq -n --arg c "${NEW_CH_MSG:-0}" --arg d "${NEW_DM_MSG:-0}" --arg v "${VC:-0}" \
+          # (VC/VCODE: VC sirf post step ka local var hai, ye fresh shell hai — VCODE GITHUB_ENV se aata hai)
+          jq -n --arg c "${NEW_CH_MSG:-0}" --arg d "${NEW_DM_MSG:-0}" --arg v "${VCODE:-0}" \
             '{channel_msg: ($c|tonumber), dm_msg: ($d|tonumber), channel_code: ($v|tonumber)}' > .github/update-state.json
           git config user.name "rgtv-bot"; git config user.email "bot@rgtv.local"
           git add .github/update-state.json
