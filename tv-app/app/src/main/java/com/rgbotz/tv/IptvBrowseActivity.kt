@@ -92,6 +92,15 @@ class IptvBrowseActivity : BaseActivity() {
         grid.visibility = View.GONE
         serverRow.visibility = View.GONE
         chipsRow.visibility = View.GONE
+        // v2.82 — root FrameLayout hai: header ka title/sub/search aur footer guide ke UPAR
+        // OVERLAY ho rahe the (screenshot: "Live TV" + DOOSRA search box + footer sab guide
+        // par chipke hue = saara "overflow" + "2 search option"). Guide mode me in sab ka
+        // use nahi — ab sirf sidebar ka ⌕ Search bachta hai. (loading/emptyBox/btnRetry
+        // fallback ke liye upar hi rakhe hain — v2.63 ka intent waisa hi)
+        findViewById<View>(R.id.title).visibility = View.GONE
+        findViewById<View>(R.id.footer).visibility = View.GONE
+        sub.visibility = View.GONE
+        search.visibility = View.GONE
         guideBox.visibility = View.VISIBLE
         Iptv.onEpg = { guide?.refreshEpg() }   // EPG aate hi refresh
         // playlist na ho to purana cache bhi NA dikhao (removed channels) — fresh reload
