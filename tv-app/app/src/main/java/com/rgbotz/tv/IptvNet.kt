@@ -82,6 +82,76 @@ object IptvNet {
             return resp.body?.string() ?: ""
         }
     }
+
+    /**
+     * v2.78 — ClearKey license fetcher (IPTV + Live TV dono use karte hain).
+     *
+     * v2.77 ka bug (user report: DD News "DRM keys nahi mili", TiviMate me sab chal raha tha):
+     *  1. License fetch ka UA alag list (IPTV_UAS[uaIdx], 4 entry) se aata tha aur retry loop
+     *     playback chain (6 entry) ghoomta tha — mismatch: TiviMate/6.0.0 UA license ke liye
+     *     KABHI try hi nahi hota tha, DESKTOP_UA 3 baar repeat hota tha.
+     *  2. Live test (2026-12-29): sflex keylicense endpoint DESKTOP/Chrome UA par **404** deta
+     *     hai, okhttp/VLC/TiviMate/jio UA par 200+keys. Ek transient fail (timeout/WAF) poore
+     *     path ko fail karwa deta tha kyunki har re-entry par sirf 1 hi UA ka 1 attempt hota tha.
+     *  3. POST bhi kaam karta hai (media3 HttpMediaDrmCallback style, live-tested 200+5keys) —
+     *     isliye inline fetch fail ho to direct-callback fallback player START kar deta hai.
+     *
+     * Yahan: poora UA chain (TiviMate pehla, DESKTOP last), per-UA 2 attempts + backoff,
+     * 1h in-memory cache (play() re-entries license server ko dobara hit nahi karti — WAF-safe),
+     * aur failure par ASLI wajah (HTTP code / exception) return — error panel me dikhega.
+     */
+    object ClearKey {
+        // licUrl -> (fetchedAtMs, keysJson)
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+        private val TTL_MS = 60L * 60 * 1000
+
+        /** Chain banao: TiviMate pehla, VLC doosra, channel-ka-UA, baaki — DESKTOP sabse last
+         *  (keylicense par 404 deta hai, live-tested). */
+        fun chain(extraUa: String?): List<String> =
+            (listOf(IptvNet.TIVIMATE_UA, "VLC/3.0.21") + listOfNotNull(extraUa) +
+                IptvNet.IPTV_PLAY_UAS.filter { it != IptvNet.TIVIMATE_UA && it != "VLC/3.0.1" && it != "VLC/3.0.21" && it != IptvNet.DESKTOP_UA } +
+                listOf(IptvNet.DESKTOP_UA)).distinct()
+
+        /** Blocking — IO thread par bulao. Return (keysJson|null, failNote).
+         *  keysJson null ho to failNote me har UA ka asli error hai (panel me dikhate hain). */
+        @Synchronized
+        fun fetchJson(licUrl: String, uas: List<String>): Pair<String?, String> {
+            val cached = cache[licUrl]
+            if (cached != null && System.currentTimeMillis() - cached.first < TTL_MS) return cached.second to ""
+            val fails = StringBuilder()
+            for (ua in uas) {
+                repeat(2) { i ->
+                    try {
+                        val t = IptvNet.getTextOk(licUrl, ua, 12_000)
+                        val keys = org.json.JSONObject(t).optJSONArray("keys")
+                            ?: throw java.io.IOException("response me keys[] nahi (${t.take(40)}…)")
+                        val out = org.json.JSONArray()
+                        for (k in 0 until keys.length()) {
+                            val e = keys.optJSONObject(k) ?: continue
+                            val kk = e.optString("k").trim()
+                            val kid = e.optString("kid").trim()
+                            if (kk.isEmpty() || kid.isEmpty()) continue
+                            out.put(org.json.JSONObject().put("kty", "oct").put("k", kk).put("kid", kid))
+                        }
+                        if (out.length() == 0) throw java.io.IOException("keys[] khali")
+                        val json = org.json.JSONObject().put("type", "temporary").put("keys", out).toString()
+                        cache[licUrl] = System.currentTimeMillis() to json
+                        return json to ""
+                    } catch (e: Throwable) {
+                        fails.append(ua.substringBefore(' ')).append(": ")
+                            .append(e.message?.take(70) ?: e.javaClass.simpleName).append(" | ")
+                    }
+                    if (i == 0) try { Thread.sleep(600) } catch (_: InterruptedException) {}
+                }
+            }
+            // stale cache fallback (behtar than fail — keys badalne par DRM error aayega, wahan clear())
+            if (cached != null) return cached.second to ""
+            return null to fails.toString().trimEnd(' ', '|').ifEmpty { "koi attempt hi nahi hua" }
+        }
+
+        /** Keys server-side rotate ho gaye (DRM error aaya) — cache hatao, agla fetch fresh le. */
+        fun invalidate() = cache.clear()
+    }
     // v2.76 — fetch pool hataya: fetch ab SEQUENTIAL (TiviMate jaisa), ek waqt me ek hi sflex request
     private val RG_TVGID = Regex("tvg-id=\"([^\"]*)\"")
     private fun indiaOnly(text: String): String {

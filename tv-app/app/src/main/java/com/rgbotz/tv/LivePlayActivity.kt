@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -333,20 +334,20 @@ class LivePlayActivity : BaseActivity() {
             loadingText.text = "${c.name} — DRM keys le rahe hain…"
             loading.visibility = View.VISIBLE
             errorPanel.visibility = View.GONE
+            // v2.78 — poora UA chain (TiviMate pehla, DESKTOP last — keylicense par 404) +
+            // per-UA 2 attempts + 1h cache; inline fail par direct-callback fallback (player START)
             App.inst.io.launch {
-                val json = try { clearKeyJsonFromUrl(c.license) } catch (_: Throwable) { null }
+                val (json, fail) = try { IptvNet.ClearKey.fetchJson(c.license, IptvNet.ClearKey.chain(null)) }
+                    catch (_: Throwable) { null to "ClearKey fetch crash" }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (!json.isNullOrEmpty()) {
                         startPlayer(url, json)
-                    } else if (uaIdx < Channels.IPTV_UAS.lastIndex) {
-                        uaIdx++; play(url)          // UA block ho sakta hai — chain ka agla
                     } else {
-                        loading.visibility = View.GONE
-                        errorText.text = "${c.name} nahi chal raha\nDRM keys nahi mili — license server jawab nahi de raha"
-                        errorPanel.visibility = View.VISIBLE
-                        findViewById<View>(R.id.btnRetry).requestFocus()
-                        Report.send("iptv_keys_${ch.name}", "ClearKey URL fail: ${ch.name}", c.license)
+                        keyFailNote = fail
+                        loadingText.text = "${c.name} — direct license try kar rahe hain…"
+                        loading.visibility = View.VISIBLE
+                        startPlayer(url, null, c.license)
                     }
                 }
             }
@@ -355,8 +356,11 @@ class LivePlayActivity : BaseActivity() {
         startPlayer(url, null)
     }
 
+    /** v2.78 — inline key-fetch fail hone par ki asli wajah (error panel me dikhati hain). */
+    private var keyFailNote: String = ""
+
     /** Asli player-build — play() ka dispatcher ise bulata hai (inlineKey = ClearKey JSON ya null). */
-    private fun startPlayer(url: String, inlineKey: String?) {
+    private fun startPlayer(url: String, inlineKey: String?, directKeyUrl: String? = null) {
         val c = ch
         loadingText.text = "${c.name} connect ho raha hai…"
         findViewById<TextView>(R.id.title).text = c.name
@@ -384,14 +388,29 @@ class LivePlayActivity : BaseActivity() {
                 .setDefaultRequestProperties(otherHdrs)
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
         // v2.64 — inlineKey PEHLE: ClearKey-URL path ka DRM config ban chuka hota hai
-        val plan = if (!inlineKey.isNullOrEmpty()) DrmPlan(C.CLEARKEY_UUID, inlineKey, null)
-                   else if (c.license.isNotEmpty()) drmPlan(c.license, c.licenseHeaders) else null
-        plan?.inlineJson?.let { json ->
+        // v2.78 — directKeyUrl: inline fetch fail hone par media3 ka ClearKey CDM khud license
+        // URL par POST karta hai (sflex keylicense POST bhi keys deta hai — live-tested)
+        val plan = when {
+            !inlineKey.isNullOrEmpty() -> DrmPlan(C.CLEARKEY_UUID, inlineKey, null)
+            directKeyUrl != null -> DrmPlan(C.CLEARKEY_UUID, null, null)
+            c.license.isNotEmpty() -> drmPlan(c.license, c.licenseHeaders)
+            else -> null
+        }
+        if (plan?.inlineJson != null) {
             // ClearKey ki keys bina network ke inline — ExoPlayer ka default callback data: URI pe HTTP
             // karne lagta hai aur "unknown protocol: data" error deta hai (Mi TV wala bug)
             val drm = DefaultDrmSessionManager.Builder()
                 .setUuidAndExoMediaDrmProvider(plan.uuid, FrameworkMediaDrm.DEFAULT_PROVIDER)
-                .build(InlineClearKey(json))
+                .build(InlineClearKey(plan.inlineJson))
+            factory.setDrmSessionManagerProvider { drm }
+        } else if (plan != null && directKeyUrl != null) {
+            // v2.78 — direct ClearKey callback: multi-session + clear-samples
+            val drm = DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .setMultiSession(true)
+                .setPlayClearSamplesWithoutKeys(true)
+                .build(HttpMediaDrmCallback(directKeyUrl, /* forceDefaultLicenseUrl = */ true,
+                    OkHttpDataSource.Factory(IptvNet.IPTV_HTTP).setUserAgent(IptvNet.TIVIMATE_UA)))
             factory.setDrmSessionManagerProvider { drm }
         }
         val p = ExoPlayer.Builder(this, rf)
@@ -464,23 +483,10 @@ class LivePlayActivity : BaseActivity() {
         if (ch.url.contains("sflex.live")) Channels.IPTV_UAS[uaIdx.coerceIn(0, Channels.IPTV_UAS.lastIndex)] else Channels.UA
 
 
-    /** ClearKey license URL → JSON {keys:[{kty,k,kid}]} (base64url, sflex keylicense style).
-     *  null = keys nahi mile (UA retry upar handle hota hai).
-     *  v2.71 — TiviMate transport: OkHttp (getTextOk), HttpURLConnection nahi. */
-    private fun clearKeyJsonFromUrl(url: String): String? {
-        val t = Channels.getTextOk(url, playerUa(), 12_000)
-        val keys = JSONObject(t).optJSONArray("keys") ?: return null
-        val out = JSONArray()
-        for (k in 0 until keys.length()) {
-            val e = keys.optJSONObject(k) ?: continue
-            val kk = e.optString("k").trim()
-            val kid = e.optString("kid").trim()
-            if (kk.isEmpty() || kid.isEmpty()) continue
-            out.put(JSONObject().put("kty", "oct").put("k", kk).put("kid", kid))
-        }
-        if (out.length() == 0) return null
-        return JSONObject().put("type", "temporary").put("keys", out).toString()
-    }
+    // v2.78 — clearKeyJsonFromUrl hata diya: IptvNet.ClearKey (poora UA chain + retry + cache)
+    // isi file ke play() se direct use hota hai. Purana version IPTV_UAS[uaIdx] (4-entry list)
+    // se clamped UA bhejta tha — retry chain (6-entry) se mismatch, TiviMate UA kabhi try nahi
+    // hota tha, transient fail par poora path fail (user: "DRM keys nahi mili" DD News par).
 
     private fun hideTm() {
         tmPanel.visibility = View.GONE
@@ -498,6 +504,8 @@ class LivePlayActivity : BaseActivity() {
             btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onPlayerError(error: PlaybackException) {
+            // v2.78 — DRM-class error par ClearKey cache invalidate (keys rotate hue honge)
+            if (error.errorCode in 4001..4009) IptvNet.ClearKey.invalidate()
             // v2.57 — AUTO SERVER SWITCH (user: "same channel ek me na chale to auto switch
             // server"): pehle AGLE workers (fresh-token mirrors), phir backup, phir fresh
             // link, phir doosre server tabs — last me hi error panel.
@@ -534,12 +542,14 @@ class LivePlayActivity : BaseActivity() {
                     freshRetry()
                 } else {
                     val msg = error.cause?.message ?: error.errorCodeName
+                    // v2.78 — ClearKey inline-fetch ki asli wajah bhi dikhao (mila to)
+                    val keyNote = if (keyFailNote.isNotEmpty()) "\nkeys: ${keyFailNote.take(140)}" else ""
                     loading.visibility = View.GONE
                     hideTm()
-                    errorText.text = "${ch.name} nahi chal raha\n" + msg
+                    errorText.text = "${ch.name} nahi chal raha\n" + msg + keyNote
                     errorPanel.visibility = View.VISIBLE
                     findViewById<View>(R.id.btnRetry).requestFocus()
-                    Report.send("iptv_${ch.name}".replace(" ", "_"), "IPTV nahi chala: ${ch.name}", msg)
+                    Report.send("iptv_${ch.name}".replace(" ", "_"), "IPTV nahi chala: ${ch.name}", msg + keyNote)
                 }
                 return
             }
@@ -555,12 +565,13 @@ class LivePlayActivity : BaseActivity() {
                 crossServerRetry()
             } else {
                 val msg = error.cause?.message ?: error.errorCodeName
+                val keyNote = if (keyFailNote.isNotEmpty()) "\nkeys: ${keyFailNote.take(140)}" else ""
                 loading.visibility = View.GONE
                 controls.visibility = View.GONE
-                errorText.text = "${ch.name} nahi chal raha\n" + msg
+                errorText.text = "${ch.name} nahi chal raha\n" + msg + keyNote
                 errorPanel.visibility = View.VISIBLE
                 findViewById<View>(R.id.btnRetry).requestFocus()
-                Report.send("live_${ch.id.ifEmpty { ch.name }}", "Live TV nahi chala: ${ch.name}", msg)
+                Report.send("live_${ch.id.ifEmpty { ch.name }}", "Live TV nahi chala: ${ch.name}", msg + keyNote)
             }
         }
     }
