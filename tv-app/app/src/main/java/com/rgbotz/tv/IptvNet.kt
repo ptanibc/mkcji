@@ -54,7 +54,7 @@ object IptvNet {
 
     /** v2.79 — Jio Akamai token (__hdnea__) per host. sflex panel ka 302 Location token sirf
      *  QUERY me deta hai — ExoPlayer ke segment/playlist requests BaseURL se bina token jaate
-     *  hain (acl=/bpk-tv/<ch>/* segments ko bhi cover karta hai) => Akamai 401 Unauthorized.
+     *  hain (Akamai acl /bpk-tv/<channel>/... segments ko bhi cover karta hai) => Akamai 401 Unauthorized.
      *  Jio ke official apps (aur hamare Live TV workers) token COOKIE se bhejte hain — same yahan. */
     private val hdneaTokens = java.util.concurrent.ConcurrentHashMap<String, String>()
 
