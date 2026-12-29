@@ -1,13 +1,20 @@
 package com.rgbotz.tv
 
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.annotation.OptIn
@@ -27,11 +34,16 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 @OptIn(UnstableApi::class)
@@ -77,6 +89,28 @@ class IptvPlaybackActivity : BaseActivity() {
     private lateinit var tmProg: ProgressBar
     private lateinit var tmPause: ImageView
     private val tmHideP = Runnable { tmPanel.visibility = View.GONE }
+
+    // ---- v2.76 — TiviMate PLAYER CHANNEL-LIST overlay (OK/LEFT par khulta hai) ----
+    // TiviMate ke player me LEFT = channel list panel (groups + channels + now-program),
+    // video right me chalta rehta hai; OK = channel switch, BACK = band.
+    private val listFmt = SimpleDateFormat("h:mm a", Locale.US)
+    private lateinit var listPanel: LinearLayout
+    private lateinit var listClock: TextView
+    private lateinit var listChips: HorizontalScrollView
+    private lateinit var listChipsRow: LinearLayout
+    private lateinit var listRecycler: RecyclerView
+    private lateinit var listAdapter: TmListAdapter
+    private var listGroups: List<String> = emptyList()
+    private var listSelGroup = "All"
+    private var listOpen = false
+
+    private val listClockT = object : Runnable {
+        override fun run() {
+            if (this@IptvPlaybackActivity::listClock.isInitialized && listOpen)
+                listClock.text = Iptv.fmtHM(System.currentTimeMillis())
+            h.postDelayed(this, 20_000)
+        }
+    }
     private val tmClockT = object : Runnable {
         override fun run() {
             tmClock.text = Iptv.fmtHM(System.currentTimeMillis())
@@ -127,6 +161,8 @@ class IptvPlaybackActivity : BaseActivity() {
         controls.visibility = View.GONE          // IPTV me purane buttons nahi — TiviMate banner
         tmClock.visibility = View.VISIBLE        // TiviMate: clock top-right hamesha
         h.post(tmClockT)
+        buildListPanel()                          // v2.76 — TiviMate player channel-list overlay
+        h.post(listClockT)
         start(queue[index])
     }
 
@@ -137,6 +173,209 @@ class IptvPlaybackActivity : BaseActivity() {
         uaIdx = 0
         clearDigits()
         play(c.url)
+    }
+
+    // ================= v2.76 — TiviMate PLAYER CHANNEL-LIST overlay =================
+
+    private val cSide = Color.parseColor("#E812161E")   // panel bg (90% opaque)
+    private val cRow = Color.parseColor("#161C26")
+    private val cSel = Color.parseColor("#2E3A4D")
+    private val cTxt = Color.parseColor("#C9D2DE")
+    private val cDim = Color.parseColor("#77828F")
+    private val cAcc = Color.parseColor("#4FA3E3")
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, r: Int): GradientDrawable =
+        GradientDrawable().apply { setColor(color); cornerRadius = dp(r) }
+
+    /** TiviMate player ka LEFT panel: clock header + group chips + channel rows. */
+    private fun buildListPanel() {
+        listPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cSide)
+            visibility = View.GONE
+            elevation = dp(8).toFloat()
+        }
+        // header: clock
+        listClock = TextView(this).apply {
+            setTextColor(cAcc); textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(12), dp(16), dp(4))
+        }
+        listPanel.addView(listClock)
+        // group chips
+        listChips = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        listChipsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(10), dp(4), dp(10), dp(6))
+        }
+        listChips.addView(listChipsRow)
+        listPanel.addView(listChips)
+        // channel rows
+        listRecycler = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@IptvPlaybackActivity)
+            itemAnimator = null
+        }
+        listAdapter = TmListAdapter()
+        listRecycler.adapter = listAdapter
+        listPanel.addView(listRecycler, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        // player ke root (pv ka parent FrameLayout) me add — left edge, full height
+        (findViewById<View>(R.id.pv).parent as ViewGroup).addView(listPanel,
+            ViewGroup.LayoutParams(dp(360), ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun rebuildChips() {
+        listChipsRow.removeAllViews()
+        val cats = linkedSetOf("All")
+        queue.forEach { if (it.category.isNotBlank()) cats.add(it.category) }
+        listGroups = cats.toList()
+        for (g in listGroups) {
+            val chip = TextView(this).apply {
+                text = g; setTextColor(if (g == listSelGroup) cAcc else cDim)
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = rounded(if (g == listSelGroup) cSel else Color.TRANSPARENT, 14)
+                isFocusable = true
+            }
+            chip.setOnFocusChangeListener { v, f ->
+                // focus par accent; focus-loss par selected chip accent hi rahe (TiviMate jaisa)
+                (v as TextView).setTextColor(when { f -> cAcc; listSelGroup == g -> cAcc; else -> cDim })
+            }
+            chip.setOnClickListener { setListGroup(g) }
+            listChipsRow.addView(chip)
+        }
+    }
+
+    private fun setListGroup(g: String) {
+        listSelGroup = g
+        rebuildChips()
+        listAdapter.refilter()
+        // focus current channel row (agar filter me hai)
+        val pos = listAdapter.posOfIndex(index)
+        if (pos >= 0) listRecycler.scrollToPosition(pos)
+        listChipsRow.requestFocus()
+    }
+
+    private fun showList() {
+        if (listOpen) return
+        listOpen = true
+        hideTm()
+        rebuildChips()
+        listAdapter.refilter()
+        listPanel.visibility = View.VISIBLE
+        val pos = listAdapter.posOfIndex(index)
+        if (pos >= 0) {
+            listRecycler.scrollToPosition(pos)
+            listRecycler.post { listAdapter.focusPos(pos) }
+        } else listRecycler.post { listChips.requestFocus() }
+    }
+
+    private fun hideList() {
+        if (!listOpen) return
+        listOpen = false
+        listPanel.visibility = View.GONE
+    }
+
+    /** TiviMate list rows: number + logo + name + ab-chal-raha program. */
+    private inner class TmListAdapter : RecyclerView.Adapter<TmListAdapter.Row>() {
+        private val items = ArrayList<Pair<Int, Channel>>()   // queue-index to channel
+        private var focusV: View? = null
+
+        init { setHasStableIds(true) }
+
+        fun refilter() {
+            items.clear()
+            val q = queue
+            for (i in q.indices) {
+                val c = q[i]
+                if (listSelGroup == "All" || c.category.equals(listSelGroup, true)) items.add(i to c)
+            }
+            notifyDataSetChanged()
+        }
+
+        fun posOfIndex(queueIdx: Int): Int = items.indexOfFirst { it.first == queueIdx }
+
+        fun focusPos(pos: Int) {
+            val vh = listRecycler.findViewHolderForAdapterPosition(pos) as? Row
+            vh?.row?.requestFocus()
+        }
+
+        override fun getItemCount(): Int = items.size
+        override fun getItemId(position: Int): Long = items[position].first.toLong()
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Row {
+            val row = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                isFocusable = true
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+            val num = TextView(parent.context).apply {
+                setTextColor(cDim); textSize = 12f; minWidth = dp(30)
+                gravity = Gravity.CENTER
+            }
+            val logo = ImageView(parent.context).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(2), dp(2), dp(6), dp(2))
+            }
+            val col = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val name = TextView(parent.context).apply {
+                setTextColor(cTxt); textSize = 14.5f; maxLines = 1
+            }
+            val now = TextView(parent.context).apply {
+                setTextColor(cDim); textSize = 11.5f; maxLines = 1
+            }
+            col.addView(name); col.addView(now)
+            row.addView(num); row.addView(logo); row.addView(col)
+            row.layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            row.setMarginsCompat()
+            return Row(row, num, logo, name, now)
+        }
+
+        private fun View.setMarginsCompat() {
+            (layoutParams as? RecyclerView.LayoutParams)?.setMargins(dp(4), dp(2), dp(4), dp(2))
+        }
+
+        override fun onBindViewHolder(holder: Row, position: Int) {
+            val (qi, c) = items[position]
+            holder.num.text = "${qi + 1}"
+            holder.name.text = c.name
+            IptvLogo.load(holder.logo, c.logo)
+            val p = Iptv.programAt(c, System.currentTimeMillis())
+            holder.now.text = p?.let { listFmt.format(Date(it.st)) + "  " + it.t.take(40) } ?: ""
+            val cur = qi == index
+            holder.row.background = rounded(if (cur) cSel else cRow, 10)
+            holder.row.setOnFocusChangeListener { v, f ->
+                if (f) {
+                    focusV?.background = rounded(cRow, 10)
+                    v.background = rounded(if (qi == index) cSel else Color.parseColor("#26303F"), 10)
+                    focusV = v
+                    listRecycler.post { listRecycler.scrollToPosition(holder.bindingAdapterPosition) }
+                }
+            }
+            holder.row.setOnClickListener {
+                listOpen = false
+                listPanel.visibility = View.GONE
+                if (qi != index) {
+                    index = qi
+                    errorPanel.visibility = View.GONE
+                    start(queue[index])
+                    showTm()
+                }
+            }
+        }
+
+        inner class Row(val row: View, val num: TextView, val logo: ImageView,
+                        val name: TextView, val now: TextView)
     }
 
     /** Channel stream: ClearKey-URL wale channels pehle keys laate hain, phir player. */
@@ -398,6 +637,15 @@ class IptvPlaybackActivity : BaseActivity() {
         }
         override fun onPlayerError(error: PlaybackException) {
             // Error chain: UA failover (poora chain) -> backup playlist stream -> fresh link -> error panel
+            // v2.76 — 403-class error par poora UA-chain mat ghumao: 403 = sflex ne request
+            // REJECT ki (WAF/stale), aur UA badalne se wahi URL phir 403 hi dega — FRESH
+            // PLAYLIST hi asli fix hai. 2 UA try ke baad seedha freshRetry (hamming kam).
+            val causeMsg = error.cause?.message ?: ""
+            val http403 = causeMsg.contains("403")
+            if (http403 && uaIdx >= 1 && !freshRetried) {
+                freshRetry()
+                return
+            }
             if (uaIdx < iptvUaLastIndex()) {
                 uaIdx++
                 loadingText.text = "${ch.name} — doosre player UA se try kar rahe hain…"
@@ -433,6 +681,7 @@ class IptvPlaybackActivity : BaseActivity() {
     /** Purana link mar chuka — playlists dobara fetch karke isi channel ka fresh URL ek baar aur try. */
     private fun freshRetry() {
         freshRetried = true
+        uaIdx = 0                       // v2.76 — fresh URL par chain ka PEHLA (TiviMate) UA
         errorPanel.visibility = View.GONE
         controls.visibility = View.GONE
         loadingText.text = "${ch.name} — naya link lekar try kar rahe hain…"
@@ -505,15 +754,32 @@ class IptvPlaybackActivity : BaseActivity() {
             }
             if (d >= 0) { digit(d); return true }
             when (k) {
-                KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); showTm(); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { zap(1); showTm(); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    // v2.76 — list khula hai to UP/DOWN list me hi navigate ho (TiviMate jaisa);
+                    // top chip pe ho to list row pe aao — native focus dekh lega
+                    if (listOpen) return super.dispatchKeyEvent(e)
+                    zap(-1); showTm(); return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (listOpen) return super.dispatchKeyEvent(e)
+                    zap(1); showTm(); return true
+                }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (listOpen) return super.dispatchKeyEvent(e)   // row/chip click — native
                     if (tmDigits.isNotEmpty()) zapToNum()
                     else if (currentFocus === tmPause) return super.dispatchKeyEvent(e) // pause click
                     else if (tmPanel.visibility == View.VISIBLE) hideTm() else showTm()
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> { showTm(); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    // v2.76 — TiviMate: player me LEFT = channel LIST panel
+                    if (listOpen) return super.dispatchKeyEvent(e)   // chips scroll — native
+                    showList(); return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (listOpen) return super.dispatchKeyEvent(e)   // chips scroll — native
+                    showTm(); return true
+                }
             }
             return super.dispatchKeyEvent(e)
         }
@@ -524,6 +790,8 @@ class IptvPlaybackActivity : BaseActivity() {
     override fun onBackPressed() {
         when {
             errorPanel.visibility == View.VISIBLE -> finish()
+            // v2.76 — list panel pehle band (TiviMate jaisa), phir digits, phir banner, last me exit
+            listOpen -> hideList()
             // v2.64 — IPTV: pehle digit entry clear, phir banner hide, last me exit (TiviMate jaisa)
             tmDigits.isNotEmpty() -> clearDigits()
             tmPanel.visibility == View.VISIBLE -> hideTm()

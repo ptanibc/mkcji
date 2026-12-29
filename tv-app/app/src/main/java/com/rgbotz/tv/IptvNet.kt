@@ -9,9 +9,6 @@ import android.widget.ImageView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -30,6 +27,9 @@ object IptvNet {
     const val UA = "Mozilla/5.0 (Linux; Android 9; Mi TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     const val JIO_UA = "plaYtv/7.0.8 (Linux;Android 10) ExoPlayerLib/2.11.7"  // Jio LIST API ka UA
+    /** v2.76 — TiviMate ka wire-par UA (okhttp default, dex-proven). Preview/player/logos SAB
+     *  isi se — koi bhi sflex request isse hat ke UA na bheje (warna WAF 403-poison). */
+    const val TIVIMATE_UA = "okhttp/5.5.1"
     val IPTV_UAS = listOf("okhttp/5.5.1", "VLC/3.0.21", "okhttp/4.12.0", DESKTOP_UA)
     val IPTV_PLAY_UAS = listOf(
         "okhttp/5.5.1",   // TiviMate dex UA — sflex Zio panel + playlist verified
@@ -77,7 +77,7 @@ object IptvNet {
             return resp.body?.string() ?: ""
         }
     }
-    private val fetchPool = Executors.newFixedThreadPool(6)
+    // v2.76 — fetch pool hataya: fetch ab SEQUENTIAL (TiviMate jaisa), ek waqt me ek hi sflex request
     private val RG_TVGID = Regex("tvg-id=\"([^\"]*)\"")
     private fun indiaOnly(text: String): String {
         val out = StringBuilder("#EXTM3U\n")
@@ -107,35 +107,30 @@ object IptvNet {
     }
 
     private fun fetchStatic(sources: List<String>): List<Channel> {
-        val futures = sources.map { s ->
-            fetchPool.submit(Callable<List<Channel>> {
-                var parsed: List<Channel> = emptyList()
-                var lastErr: Throwable? = null
-                for (ua in IPTV_UAS) {
-                    try {
-                        // v2.71 — TiviMate transport: OkHttp (getTextOk), HttpURLConnection nahi
-                        val text = getTextOk(s, ua, 20_000)
-                        // M3U pehchano (sflex + iptv-org); JSON list (npoint/workers) yahan parse NAHI hota - agla UA
-                        parsed = if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
-                            val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text
-                            parseM3U(filtered)
-                        } else emptyList()
-                        if (parsed.isNotEmpty()) break
-                    } catch (e: Throwable) {
-                        lastErr = e
-                        if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException) break
-                    }
+        // v2.76 — SEQUENTIAL (TiviMate jaisa): pehla source jo channels de wahi final —
+        // parallel me dusre variant ka extra sflex-hit WAF/rate-limit poison karta tha.
+        for (s in sources) {
+            var parsed: List<Channel> = emptyList()
+            var lastErr: Throwable? = null
+            for (ua in IPTV_UAS) {
+                try {
+                    // v2.71 — TiviMate transport: OkHttp (getTextOk), HttpURLConnection nahi
+                    val text = getTextOk(s, ua, 20_000)
+                    // M3U pehchano (sflex + iptv-org); JSON list (npoint/workers) yahan parse NAHI hota - agla UA
+                    parsed = if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
+                        val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text
+                        parseM3U(filtered)
+                    } else emptyList()
+                    if (parsed.isNotEmpty()) return parsed
+                } catch (e: Throwable) {
+                    lastErr = e
+                    if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException) break
                 }
-                if (parsed.isEmpty())
-                    throw (lastErr ?: java.io.IOException("saare UA try kiye — 0 channels (khali/HTML/redirect)"))
-                parsed
-            })
+            }
+            // is source se kuch nahi mila — agla source (casing variant) try karo
+            if (parsed.isEmpty() && lastErr != null && s == sources.last()) throw lastErr
         }
-        val raw = ArrayList<Channel>()
-        for (f in futures) try { raw.addAll(f.get(120, TimeUnit.SECONDS)) } catch (e: Throwable) {
-            if (sources.size == 1) throw (e.cause ?: e)   // IPTV single-source: wajah upar jaye
-        }
-        return raw
+        return emptyList()
     }
     private fun score(ch: Channel): Int =
         (if (ch.url.isEmpty()) 0 else 2) + (if (ch.mime == "hls") 2 else if (ch.mime == "mpd") 1 else 0) +
@@ -273,6 +268,8 @@ object IptvLogo {
     private val exec = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
 
+    /** v2.76 — transport OkHttp (IPTV_HTTP) + okhttp/5.5.1 UA: HttpURLConnection ka TLS
+     *  fingerprint + Mi-TV UA kuch logos/sflex-hosted images par WAF trigger karta tha. */
     fun load(iv: ImageView, url: String) {
         iv.tag = url
         mem.get(url)?.let { iv.setImageBitmap(it); return }
@@ -281,13 +278,15 @@ object IptvLogo {
         exec.submit {
             try {
                 if (iv.tag != url) return@submit
-                val c = URL(url).openConnection() as HttpURLConnection
-                c.connectTimeout = 10_000; c.readTimeout = 10_000
-                c.setRequestProperty("User-Agent", IptvNet.UA)
-                val data = c.inputStream.use { it.readBytes() }
-                val bm = Thumbs.decodeBytes(data, 220) ?: return@submit
-                mem.put(url, bm)
-                main.post { if (iv.tag == url) iv.setImageBitmap(bm) }
+                val req = okhttp3.Request.Builder().url(url)
+                    .header("User-Agent", IptvNet.TIVIMATE_UA).build()
+                IptvNet.IPTV_HTTP.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@submit
+                    val data = resp.body?.bytes() ?: return@submit
+                    val bm = Thumbs.decodeBytes(data, 220) ?: return@submit
+                    mem.put(url, bm)
+                    main.post { if (iv.tag == url) iv.setImageBitmap(bm) }
+                }
             } catch (_: Throwable) {}
         }
     }

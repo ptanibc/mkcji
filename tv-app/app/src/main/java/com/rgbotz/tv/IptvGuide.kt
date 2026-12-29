@@ -19,7 +19,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -99,6 +99,12 @@ class IptvGuide(
     private val main = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var previewTok = 0
+
+    /** v2.76 — preview WAF-guard: sflex/CF rate-limit. Preview ke 2 consecutive HTTP errors
+     *  par 5 min ke liye previews band (sirf logo) — WAF 403-poisoning na ho (v2.75 tak
+     *  preview Mi-TV UA bhejta tha = sflex blocked UA = playback ke 403 ki jad). */
+    private var previewErrStreak = 0
+    private var previewBlockedUntil = 0L
 
     private val clockFmt = SimpleDateFormat("EEE, d MMM, h:mm a", Locale.US)
     private val slotFmt = SimpleDateFormat("h:mm a", Locale.US)
@@ -513,7 +519,15 @@ class IptvGuide(
         }, 350)
     }
 
-    /** TiviMate jaisa top preview — non-DRM channel chalega (muted), warna logo. */
+    /** v2.76 — WAF-guard khula? (cooldown ke baad 1 preview ki koshish phir se). */
+    private fun previewAllowed(): Boolean = System.currentTimeMillis() >= previewBlockedUntil
+
+    /** TiviMate jaisa top preview — non-DRM channel chalega (muted), warna logo.
+     *  v2.76 — TRANSPORT FIX (403 root cause): pehle DefaultHttpDataSource + IptvNet.UA
+     *  ("Mi TV Chrome" — sflex ka KNOWN-BLOCKED UA, repo v2.63 diagnosis) bhejta tha.
+     *  Har row-move par naya preview = sflex par lagatar blocked-UA requests = CF/WAF ne
+     *  IP poison kiya = MAIN PLAYER ki requests par 403. Ab TiviMate-EXACT: wahi
+     *  IPTV_HTTP client + okhttp/5.5.1 UA (koi extra header nahi — TiviMate jaisa). */
     private fun preview(ch: Channel) {
         pvLogo.setImageDrawable(null)
         IptvLogo.load(pvLogo, ch.logo)
@@ -521,13 +535,11 @@ class IptvGuide(
         old?.release()
         player = null
         if (ch.license.isNotEmpty()) { pv.player = null; return }   // DRM — preview skip, logo dikhta hai
+        if (!previewAllowed()) return                                // v2.76 — WAF cooldown chal raha hai
         try {
-            val http = DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(8_000)
-                .setReadTimeoutMs(8_000)
-                .setUserAgent(IptvNet.UA)
-            if (ch.headers.isNotEmpty()) http.setDefaultRequestProperties(ch.headers)
+            val http = OkHttpDataSource.Factory(IptvNet.IPTV_HTTP)
+                .setUserAgent(IptvNet.TIVIMATE_UA)
+                .setDefaultRequestProperties(ch.headers.filter { !it.key.equals("User-Agent", true) })
             val p = ExoPlayer.Builder(act)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(http))
                 .build()
@@ -544,15 +556,23 @@ class IptvGuide(
             p.prepare()
             p.addListener(object : Player.Listener {
                 override fun onPlayerError(e: PlaybackException) {
+                    // v2.76 — 2 consecutive preview errors = WAF/rate-limit shak → 5 min cooldown
+                    previewErrStreak++
+                    if (previewErrStreak >= 2) {
+                        previewBlockedUntil = System.currentTimeMillis() + 5 * 60_000L
+                        previewErrStreak = 0
+                    }
                     pv.player = null
                     p.release()
                     if (player === p) player = null
                 }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    super.onIsPlayingChanged(isPlaying)
+                    if (isPlaying) previewErrStreak = 0
+                }
             })
             player = p
             pv.player = p
-            pvLogo.setImageDrawable(null)
-            IptvLogo.load(pvLogo, ch.logo)
         } catch (_: Throwable) { pv.player = null }
     }
 
