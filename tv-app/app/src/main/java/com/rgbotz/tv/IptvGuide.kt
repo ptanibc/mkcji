@@ -38,6 +38,9 @@ import java.util.Locale
  *  - EPG grid: channel rows (number+logo+name) LEFT, program blocks RIGHT — vertical sync dono
  *    RecyclerViews, horizontal sync header↔rows, ab-current blue line
  * Playback: row click → IptvPlaybackActivity (IPTV ka apna player, v2.73).
+ * v2.80 — favourites APNE set me (★ marker + long-press menu + khali-message), search
+ * highlight/clear (BACK = clear), sidebar highlight ab HAR selection par refresh, overflow
+ * fix (maxLines+ellipsize: info panel, rows, blocks, sidebar) — sab IPTV-only.
  */
 @UnstableApi
 class IptvGuide(
@@ -173,17 +176,17 @@ class IptvGuide(
             setPadding(dp(16), dp(6), 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        infoName = txt("", 18f, Color.WHITE, true)
-        infoProg = txt("", 14f, cTxt, true)
-        infoTime = txt("", 12f, cDim, false)
+        infoName = txt("", 18f, Color.WHITE, true, 1, android.text.TextUtils.TruncateAt.END)
+        infoProg = txt("", 14f, cTxt, true, 1, android.text.TextUtils.TruncateAt.END)
+        infoTime = txt("", 12f, cDim, false, 1, android.text.TextUtils.TruncateAt.END)
         infoBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(5))
             progressTintList = android.content.res.ColorStateList.valueOf(cAcc)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(cRow)
             max = 100
         }
-        infoRem = txt("", 12f, cDim, false)
-        infoNext = txt("", 12f, cDim, false)
+        infoRem = txt("", 12f, cDim, false, 1, android.text.TextUtils.TruncateAt.END)
+        infoNext = txt("", 12f, cDim, false, 1, android.text.TextUtils.TruncateAt.END)
         info.addView(infoName); info.addView(infoProg); info.addView(infoTime)
         info.addView(infoBar); info.addView(infoRem); info.addView(infoNext)
         top.addView(info)
@@ -197,7 +200,7 @@ class IptvGuide(
                 topMargin = dp(6)
             }
         }
-        clock = txt("", 13f, cAcc, true).apply {
+        clock = txt("", 13f, cAcc, true, 1).apply {
             layoutParams = LinearLayout.LayoutParams(dp(206), ViewGroup.LayoutParams.MATCH_PARENT)
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -268,6 +271,17 @@ class IptvGuide(
 
     fun search(q: String) { query = q.trim(); applyFilter() }
 
+    /** v2.80 — search dialog prefill ke liye. */
+    fun currentQuery(): String = query
+
+    /** v2.80 — BACK pehle search clear kare (TiviMate jaisa); search off tha to false = screen band. */
+    fun backClearsSearch(): Boolean {
+        if (query.isEmpty()) return false
+        query = ""
+        applyFilter()
+        return true
+    }
+
     fun currentList(): List<Channel> = chans
 
     private fun rebuildGroups() {
@@ -281,13 +295,14 @@ class IptvGuide(
         computeWindow()
         chans = when {
             query.isNotEmpty() -> master.filter { it.name.lowercase().contains(query.lowercase()) }
-            selGroup == "★ Favourites" -> master.filter { App.inst.prefs.tvFavs.contains(it.name.lowercase().trim()) }
+            selGroup == "★ Favourites" -> master.filter { isFav(it) }
             selGroup == "All" -> master
             else -> master.filter { it.category == selGroup }
         }
         if (focusPos >= chans.size) focusPos = 0
         labelAd.notifyDataSetChanged()
         progAd.notifyDataSetChanged()
+        buildSidebarRows()   // v2.80 — sidebar highlight/count har filter-change par (pehle stale rehte the)
         showInfo(focusPos)
         // pehli baar focus do (remote chalu ho jaye)
         if (chans.isNotEmpty()) chList.post {
@@ -314,10 +329,16 @@ class IptvGuide(
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(sideRow("⌕  Search", -1, selGroup == "__search") { onSearch() })
-        col.addView(sideRow("★ Favourites", favCount(), selGroup == "★ Favourites") { pick("★ Favourites") })
-        col.addView(sideRow("All channels", master.size, selGroup == "All") { pick("All") })
-        for ((g, n) in groups) col.addView(sideRow(g, n, selGroup == g) { pick(g) })
+        // v2.80 — search chalu ho to row me query + result-count aur SELECTED highlight;
+        // LONG-PRESS = search clear. Pehle highlight kabhi nahi badalta tha (stale) —
+        // "favourite/search kaam nahi kar raha" wahi dikhta tha.
+        val sRow = sideRow(if (query.isNotEmpty()) "⌕  $query  (${chans.size})" else "⌕  Search",
+            -1, query.isNotEmpty()) { onSearch() }
+        sRow.setOnLongClickListener { if (query.isNotEmpty()) { query = ""; applyFilter() }; true }
+        col.addView(sRow)
+        col.addView(sideRow("★ Favourites", favCount(), query.isEmpty() && selGroup == "★ Favourites") { pick("★ Favourites") })
+        col.addView(sideRow("All channels", master.size, query.isEmpty() && selGroup == "All") { pick("All") })
+        for ((g, n) in groups) col.addView(sideRow(g, n, query.isEmpty() && selGroup == g) { pick(g) })
         col.addView(View(act), LinearLayout.LayoutParams(0, 0, 1f))
         scroll.addView(col)
         sideCol.addView(scroll)
@@ -327,7 +348,7 @@ class IptvGuide(
             sideCol.addView(sideRow("✕  REMOVE PLAYLIST", -1, false, 0xFFE57373.toInt()) { onRemove() })
     }
 
-    private fun favCount() = master.count { App.inst.prefs.tvFavs.contains(it.name.lowercase().trim()) }
+    private fun favCount() = master.count { isFav(it) }
 
     private fun pick(g: String) {
         selGroup = if (selGroup == g) "All" else g
@@ -344,9 +365,8 @@ class IptvGuide(
             isClickable = true
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { topMargin = dp(2) }
         }
-        val t = txt(label, 14f, if (selected) cAcc else color, true).apply {
+        val t = txt(label, 14f, if (selected) cAcc else color, true, 1, android.text.TextUtils.TruncateAt.END).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            maxLines = 1
         }
         r.addView(t)
         if (count >= 0) {
@@ -374,18 +394,23 @@ class IptvGuide(
             val logo = ImageView(act).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(8) }
             }
-            val name = txt("", 13f, cTxt, true).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                maxLines = 1
+            // v2.80 — favourite channels ka ★ marker (TiviMate jaisa)
+            val fav = txt("★", 13f, cYel, true, 1).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
+                visibility = View.GONE
             }
-            r.addView(num); r.addView(logo); r.addView(name)
-            return LabelVH(r, num, logo, name)
+            val name = txt("", 13f, cTxt, true, 1, android.text.TextUtils.TruncateAt.END).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            r.addView(num); r.addView(logo); r.addView(fav); r.addView(name)
+            return LabelVH(r, num, logo, fav, name)
         }
         override fun getItemCount() = chans.size
         override fun onBindViewHolder(h: LabelVH, i: Int) {
             val ch = chans[i]
             h.num.text = (i + 1).toString()
             h.name.text = ch.name
+            h.fav.visibility = if (isFav(ch)) View.VISIBLE else View.GONE   // v2.80 — ★
             IptvLogo.load(h.logo, ch.logo)
             h.itemView.isFocusable = true
             h.itemView.isClickable = true
@@ -398,11 +423,11 @@ class IptvGuide(
                 }
             }
             h.itemView.setOnClickListener { onPlay(chans[h.bindingAdapterPosition]) }
-            h.itemView.setOnLongClickListener { toggleFav(ch); true }
+            h.itemView.setOnLongClickListener { favMenu(ch); true }   // v2.80 — menu
         }
     }
 
-    inner class LabelVH(v: View, val num: TextView, val logo: ImageView, val name: TextView) : RecyclerView.ViewHolder(v)
+    inner class LabelVH(v: View, val num: TextView, val logo: ImageView, val fav: TextView, val name: TextView) : RecyclerView.ViewHolder(v)
 
     inner class ProgAdapter : RecyclerView.Adapter<ProgVH>() {
         override fun onCreateViewHolder(p: ViewGroup, t: Int): ProgVH {
@@ -428,6 +453,7 @@ class IptvGuide(
                     // v2.62 — TiviMate parity: EPG na mile to khali block pe "No information"
                     text = if (!real && w >= dp(84)) "No information" else title
                     textSize = 11f
+                    ellipsize = android.text.TextUtils.TruncateAt.END   // v2.80 — bada title block ke andar "…", bahar nahi
                     setTextColor(if (real) cTxt else cDim)
                     setTypeface(typeface, android.graphics.Typeface.BOLD)
                     Fonts.apply(this)
@@ -489,7 +515,16 @@ class IptvGuide(
 
     private fun showInfo(pos: Int) {
         if (pos < 0 || pos >= chans.size) {
-            infoName.text = if (master.isEmpty()) "Playlist add karo — + ADD PLAYLIST" else ""
+            // v2.80 — khali list ka saaf message (blank grid = "kaam nahi kar raha" lagta tha)
+            infoName.text = when {
+                master.isEmpty() -> "Playlist add karo — + ADD PLAYLIST"
+                query.isNotEmpty() -> "'$query' — koi channel nahi mila"
+                selGroup == "★ Favourites" -> "Abhi koi favourite nahi — channel par OK LAMBA dabao"
+                else -> ""
+            }
+            infoProg.text = ""; infoTime.text = ""; infoRem.text = ""; infoNext.text = ""
+            infoBar.progress = 0
+            player?.release(); player = null; pv.player = null   // purana preview band
             return
         }
         val ch = chans[pos]
@@ -594,11 +629,29 @@ class IptvGuide(
         if (hs != null) { hs.background = rrect(cProg, dp(10)); lastSelProgRow = hs }
     }
 
+    /** v2.80 — TiviMate jaisa long-press menu: pehle seedha toggle hota tha (kaise hota hai
+     *  pata hi nahi chalta tha). Menu me saaf likha hota hai + Play option. */
+    private fun favMenu(ch: Channel) {
+        val items = arrayOf(
+            if (isFav(ch)) "★ Favourites se hatao" else "★ Favourites me add karo",
+            "▶  ${ch.name} chalao"
+        )
+        android.app.AlertDialog.Builder(act)
+            .setTitle(ch.name)
+            .setItems(items) { _, w -> if (w == 0) toggleFav(ch) else onPlay(ch) }
+            .show()
+    }
+
+    private fun favKey(ch: Channel) = ch.name.lowercase().trim()
+
+    /** v2.80 — favourites ab IPTV ke APNE set me (prefs.iptvFavs) — Live TV ke tvFavs se alag. */
+    private fun isFav(ch: Channel) = App.inst.prefs.iptvFavs.contains(favKey(ch))
+
     private fun toggleFav(ch: Channel) {
-        val key = ch.name.lowercase().trim()
-        val favs = App.inst.prefs.tvFavs.toMutableSet()
+        val key = favKey(ch)
+        val favs = App.inst.prefs.iptvFavs.toMutableSet()
         val added = if (favs.contains(key)) { favs.remove(key); false } else { favs.add(key); true }
-        App.inst.prefs.tvFavs = favs
+        App.inst.prefs.iptvFavs = favs
         android.widget.Toast.makeText(act,
             if (added) "★ ${ch.name} — favourites me add ho gaya" else "${ch.name} — favourites se hata diya",
             android.widget.Toast.LENGTH_SHORT).show()
@@ -608,12 +661,17 @@ class IptvGuide(
 
     // ---------------- helpers ----------------
 
-    private fun txt(s: String, sz: Float, color: Int, bold: Boolean): TextView =
+    /** v2.80 — maxLines/ellipsize params: bade naam/program-titles overflow na karein
+     *  (TiviMate jaisa single-line "…"). maxLines = 0 / null = pehle jaisa (unlimited). */
+    private fun txt(s: String, sz: Float, color: Int, bold: Boolean, maxLines: Int = 0,
+                    ellip: android.text.TextUtils.TruncateAt? = null): TextView =
         TextView(act).apply {
             text = s
             textSize = sz
             setTextColor(color)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            if (maxLines > 0) setMaxLines(maxLines)
+            ellipsize = ellip
             Fonts.apply(this)
         }
 

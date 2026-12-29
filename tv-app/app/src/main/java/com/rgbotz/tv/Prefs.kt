@@ -86,6 +86,18 @@ class Prefs(ctx: Context) {
         } catch (_: Throwable) { emptySet() }
         set(v) { try { sp.edit().putString("tvFavs", JSONArray(v.sorted().toList()).toString()).apply() } catch (_: Throwable) {} }
 
+    /** v2.80 — IPTV ka APNA favourites set (Live TV ke tvFavs se ALAG — shared nahi). */
+    var iptvFavs: Set<String>
+        get() = try {
+            val a = JSONArray(sp.getString("iptvFavs", "[]") ?: "[]")
+            (0 until a.length()).map { a.optString(it).lowercase().trim() }.filter { it.isNotEmpty() }.toSet()
+        } catch (_: Throwable) { emptySet() }
+        set(v) { try { sp.edit().putString("iptvFavs", JSONArray(v.sorted().toList()).toString()).apply() } catch (_: Throwable) {} }
+    /** v2.80 — ek baar Live TV ke purane favourites IPTV me seed; uske baad dono poore alag. */
+    var iptvFavsSeeded: Boolean
+        get() = sp.getBoolean("iptvFavsSeeded", false)
+        set(v) { sp.edit().putBoolean("iptvFavsSeeded", v).apply() }
+
     fun pos(id: Long): Long = sp.getLong("pos_$id", 0)
     fun dur(id: Long): Long = sp.getLong("dur_$id", 0)
     fun savePos(id: Long, pos: Long, dur: Long) {

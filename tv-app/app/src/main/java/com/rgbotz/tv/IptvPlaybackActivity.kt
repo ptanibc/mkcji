@@ -658,11 +658,12 @@ class IptvPlaybackActivity : BaseActivity() {
                 val msg = error.cause?.message ?: error.errorCodeName
                 // v2.72 — IPTV: error me kitne UA try hue + last UA dikhe (asli wajah
                 // samajhne ke liye: "Response code: 403" + kaunsa UA).
+                // v2.80 — diagnostics (fail/keys) PEHLE, UA note LAST — error panel maxLines
+                // cap me sabse zaroori info bachti hai (overflow fix).
                 val fail = IptvNet.lastFailure
-                // v2.78 — ClearKey inline-fetch ki asli wajah bhi dikhao (mila to)
                 val keyNote = if (keyFailNote.isNotEmpty()) "\nkeys: ${keyFailNote.take(140)}" else ""
-                val uaNote = "\n(${iptvUaChain().size} UA try kiye, last: ${iptvUa()})" + keyNote +
-                    (if (fail.isNotEmpty()) "\nfail: $fail" else "")
+                val uaNote = (if (fail.isNotEmpty()) "\nfail: $fail" else "") + keyNote +
+                    "\n(${iptvUaChain().size} UA try kiye, last: ${iptvUa()})"
                 loading.visibility = View.GONE
                 hideTm()
                 errorText.text = "${ch.name} nahi chal raha\n" + msg + uaNote

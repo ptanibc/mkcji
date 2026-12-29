@@ -72,6 +72,12 @@ class IptvBrowseActivity : BaseActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) { applyFilter() }
         })
+        // v2.80 — IPTV favourites ab APNE set me (Live TV ke tvFavs se alag). Pehli baar
+        // Live TV ke purane favourites seed hote hain, uske baad dono poore alag chalte hain.
+        if (!App.inst.prefs.iptvFavsSeeded) {
+            App.inst.prefs.iptvFavs = App.inst.prefs.tvFavs
+            App.inst.prefs.iptvFavsSeeded = true
+        }
         guideBox = findViewById(R.id.guideBox)
         guide = IptvGuide(this, { ch -> playFromGuide(ch) }, { addDialog() }, { guideSearchDialog() }, { removeDialog() })
         guideBox.addView(guide!!.view())
@@ -133,8 +139,12 @@ class IptvBrowseActivity : BaseActivity() {
     }
 
     private fun applyFilter() {
-
-        guide?.search(search.text.toString())
+        // v2.80 — hidden EditText (hamesha khali) guide ki query ROZ wipe kar raha tha:
+        // search/favourites chalte hi background reload unhe uda deta tha ("search/fav
+        // kaam nahi kar raha"). Ab sirf non-empty EditText text guide ko jata hai, warna
+        // guide apna query/favourites state khud rakhta hai.
+        val q = search.text.toString().trim()
+        if (q.isNotEmpty()) guide?.search(q)
         sub.text = "${guide?.currentList()?.size ?: 0} channels · IPTV (TiviMate guide)"
         return
     }
@@ -385,11 +395,13 @@ class IptvBrowseActivity : BaseActivity() {
         if (i >= 0) open(list, i)
     }
 
-    /** v2.60 — guide ka Search row: TV-keyboard dialog → guide filter. */
+    /** v2.60 — guide ka Search row: TV-keyboard dialog → guide filter.
+     *  v2.80 — purani query PREFILL (edit/clear asaan); khali "Search" = search clear. */
     private fun guideSearchDialog() {
         val et = EditText(this)
-        et.hint = "Channel ka naam…"
+        et.hint = "Channel ka naam… (khali = search clear)"
         et.setSingleLine(true)
+        et.setText(guide?.currentQuery() ?: "")
         android.app.AlertDialog.Builder(this)
             .setTitle("Channel dhundo")
             .setView(et)
@@ -410,6 +422,8 @@ class IptvBrowseActivity : BaseActivity() {
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_MENU) { reload(); return true }
+        // v2.80 — search chalu ho to BACK pehle usse clear kare (TiviMate jaisa); dobara BACK = screen band
+        if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_BACK && guide?.backClearsSearch() == true) return true
         return super.dispatchKeyEvent(e)
     }
 
