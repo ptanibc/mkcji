@@ -187,7 +187,7 @@ class IptvPlaybackActivity : BaseActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun rounded(color: Int, r: Int): GradientDrawable =
-        GradientDrawable().apply { setColor(color); cornerRadius = dp(r) }
+        GradientDrawable().apply { setColor(color); cornerRadius = dp(r).toFloat() }
 
     /** TiviMate player ka LEFT panel: clock header + group chips + channel rows. */
     private fun buildListPanel() {
@@ -337,12 +337,8 @@ class IptvPlaybackActivity : BaseActivity() {
             row.addView(num); row.addView(logo); row.addView(col)
             row.layoutParams = RecyclerView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            row.setMarginsCompat()
+            (row.layoutParams as RecyclerView.LayoutParams).setMargins(dp(4), dp(2), dp(4), dp(2))
             return Row(row, num, logo, name, now)
-        }
-
-        private fun View.setMarginsCompat() {
-            (layoutParams as? RecyclerView.LayoutParams)?.setMargins(dp(4), dp(2), dp(4), dp(2))
         }
 
         override fun onBindViewHolder(holder: Row, position: Int) {
@@ -375,7 +371,7 @@ class IptvPlaybackActivity : BaseActivity() {
         }
 
         inner class Row(val row: View, val num: TextView, val logo: ImageView,
-                        val name: TextView, val now: TextView)
+                        val name: TextView, val now: TextView) : RecyclerView.ViewHolder(row)
     }
 
     /** Channel stream: ClearKey-URL wale channels pehle keys laate hain, phir player. */
