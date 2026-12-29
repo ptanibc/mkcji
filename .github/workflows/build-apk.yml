@@ -8,11 +8,11 @@ on:
         required: false
         default: ""
       version_code:
-        description: "versionCode (optional, default 81) — scheme 70+: v2.60=70, v2.65=75, v2.71=81"
+        description: "versionCode (optional, default 86) — scheme minor+10: v2.74=84, v2.75=85, v2.76=86. HAMESHA pichhle post se bada, warna popup nahi dikhega (guard rokega)"
         required: false
         default: ""
       version_name:
-        description: "versionName (optional, default 2.65)"
+        description: "versionName (optional, default 2.76)"
         required: false
         default: ""
 
@@ -54,8 +54,8 @@ jobs:
             TG_HASH="$S_API_HASH"
             TG_TOKEN="$S_BOT_TOKEN"
             KS_PASS="$S_KS_PASS"
-            VCODE="${IN_VCODE:-81}"
-            VNAME="${IN_VNAME:-2.71}"
+            VCODE="${IN_VCODE:-86}"
+            VNAME="${IN_VNAME:-2.76}"
             if [ -n "$S_KS_B64" ]; then echo "$S_KS_B64" | base64 -d > /tmp/release.p12; else rm -f /tmp/release.p12; fi
           fi
           # NOTE: $GITHUB_ENV agle step se active hota hai, isliye yahin local vars se check karo
@@ -73,6 +73,19 @@ jobs:
           if [ -s /tmp/release.p12 ]; then echo "HAS_KS=true" >> "$GITHUB_ENV"; else echo "HAS_KS=false" >> "$GITHUB_ENV"; fi
 
       - uses: actions/checkout@v4
+
+      - name: Version guard (naya versionCode pichhle channel post se bada hona chahiye)
+        run: |
+          # v2.76 galti: v2.75=85 tha par v2.76 ka channel post code 82 ke sath gaya —
+          # Updater sirf installed se BADA code dikhata hai, isliye v2.75 TV par popup KABHI nahi aya.
+          # Ye guard build se PEHLE hi rok deta hai taaki galat code ka post channel me na jaye.
+          LAST_CODE=0
+          [ -f .github/update-state.json ] && LAST_CODE=$(jq -r '.channel_code // 0' .github/update-state.json)
+          echo "pichhla posted code: $LAST_CODE | ye build: ${VCODE:-0}"
+          if [ "${VCODE:-0}" -le "$LAST_CODE" ]; then
+            echo "##[error]versionCode $VCODE <= pichhle channel post ka code $LAST_CODE — is build ka popup TV par KABHI nahi aayega. version_code input $((LAST_CODE+1)) ya usse BADA do."
+            exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -220,7 +233,9 @@ jobs:
           if [ "${OLD_CH:-0}" != "0" ] && [ "${OLD_CH}" != "${NEW_CH_MSG:-0}" ]; then delmsg "$TG_CHANNEL_ID" "$OLD_CH"; fi
           if [ "${OLD_DM:-0}" != "0" ] && [ "${OLD_DM}" != "${NEW_DM_MSG:-0}" ]; then delmsg "$TG_ADMIN_ID" "$OLD_DM"; fi
           # naya state likho aur repo me save kar do (fail hua to build nahi rukega)
-          jq -n --arg c "${NEW_CH_MSG:-0}" --arg d "${NEW_DM_MSG:-0}" '{channel_msg: ($c|tonumber), dm_msg: ($d|tonumber)}' > .github/update-state.json
+          # channel_code = is post ke caption ka versionCode — agli build ka guard isi se compare hota hai
+          jq -n --arg c "${NEW_CH_MSG:-0}" --arg d "${NEW_DM_MSG:-0}" --arg v "${VC:-0}" \
+            '{channel_msg: ($c|tonumber), dm_msg: ($d|tonumber), channel_code: ($v|tonumber)}' > .github/update-state.json
           git config user.name "rgtv-bot"; git config user.email "bot@rgtv.local"
           git add .github/update-state.json
           git commit -m "update-state: channel msg ${NEW_CH_MSG:-?}, DM msg ${NEW_DM_MSG:-?} [skip ci]" || true
