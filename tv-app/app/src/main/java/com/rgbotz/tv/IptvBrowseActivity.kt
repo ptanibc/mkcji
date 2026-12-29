@@ -51,6 +51,12 @@ class IptvBrowseActivity : BaseActivity() {
         grid = findViewById(R.id.grid)
         sub = findViewById(R.id.sub)
         search = findViewById(R.id.search)
+        // v2.81 — purana header guide ke NEECHE off-screen hai, par iska EditText focusable
+        // tha: kholte hi initial focus isse le leta tha aur TV-keyboard (IME) poore guide par
+        // khul jata tha (user: "IPTV kholte hi overflow bahut zyada — search ke wajah se?").
+        // Ye field guide mode me kabhi use nahi hoti (search dialog alag hai) — focus band.
+        search.isFocusable = false
+        search.isFocusableInTouchMode = false
         serverRow = findViewById(R.id.serverRow)
         chipsRow = findViewById(R.id.chipsRow)
         loading = findViewById(R.id.loading)
@@ -418,6 +424,8 @@ class IptvBrowseActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         guide?.resume()
+        // v2.81 — wapas aane par EPG bhi fresh rakho (epgEnsure khud 6h TTL guard karta hai)
+        if (iptvMaster.isNotEmpty()) App.inst.io.launch { Iptv.epgEnsure(this@IptvBrowseActivity, iptvMaster) }
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {

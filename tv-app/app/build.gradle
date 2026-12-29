@@ -20,8 +20,8 @@ android {
         applicationId "com.ravi.tgtv"
         minSdk 24
         targetSdk 34
-        versionCode p("versionCode", "90") as Integer
-        versionName p("versionName", "2.80")
+        versionCode p("versionCode", "91") as Integer
+        versionName p("versionName", "2.81")
         buildConfigField "String", "TG_API_ID", "\"${p("tgApiId", "14116809")}\""
         buildConfigField "String", "TG_API_HASH", "\"${p("tgApiHash", "")}\""
         buildConfigField "String", "TG_BOT_X", "\"${xorHex(p("tgBotToken", ""))}\""

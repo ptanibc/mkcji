@@ -499,13 +499,13 @@ class IptvGuide(
             if (p.st >= winEnd) break
             if (p.st > cur) {
                 val gapMin = ((p.st - cur) / 60_000L).toInt()
-                out.add(Triple(gapMin * pxPerMin, "", false))
+                if (gapMin > 0) out.add(Triple(gapMin * pxPerMin, "", false))   // v2.81 — overlap EPG par negative width na bane
                 cur = p.st
             }
             val s = maxOf(p.st, cur); val e = minOf(p.en, winEnd)
             val min = ((e - s) / 60_000L).toInt()
             if (min > 0) out.add(Triple(min * pxPerMin, p.t, true))
-            cur = e
+            cur = maxOf(cur, e)   // v2.81 — bad/overlap EPG me cur kabhi piche na jaye
         }
         if (cur < winEnd) out.add(Triple(((winEnd - cur) / 60_000L).toInt() * pxPerMin, "", false))
         return out
