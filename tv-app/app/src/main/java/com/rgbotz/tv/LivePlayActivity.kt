@@ -18,7 +18,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -369,18 +369,17 @@ class LivePlayActivity : BaseActivity() {
         val rf = DefaultRenderersFactory(this)
             .setExtensionRendererMode(if (app.prefs.softAudio) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        // v2.64 — UA: channel ke apne KODIPROP http-user-agent sabse pehle; IPTV me VLC UA
+        // v2.64 — UA: channel ke apne KODIPROP http-user-agent; IPTV me VLC UA
         // (sflex 'Mi TV' UA ko 302→google block karta hai — v2.63 diagnosis), TV me app UA.
-        // v2.71 — IPTV = TiviMate EXACT playback stack: media3 OkHttpDataSource (TiviMate bhi
-        // OkHttp 5.x se streams khelta hai — dex me okhttp/5.5.1). TV paths (worker/jio/sflex
-        // mirror) DefaultHttpDataSource pe hi — Live TV untouched.
+        // v2.77 — Live TV (JioTV+ sflex redirectors) bhi TiviMate stack par: DefaultHttpDataSource
+        // (HttpURLConnection — HTTP/1.1-only, alag fingerprint) ki jagah media3 OkHttpDataSource
+        // + IPTV_HTTP (okhttp-android 5.5.1, redirects native — http→https 302 cross-protocol
+        // bhi). TiviMate bhi okhttp se hi h2 ke saath khelta hai; ab Live TV ka har sflex byte
+        // bhi wire-par TiviMate jaisa hai (na naya UA, na naya transport fingerprint).
         val hdrUa = c.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
         val otherHdrs = c.headers.filter { !it.key.equals("User-Agent", true) }
         val http: androidx.media3.datasource.DataSource.Factory =
-            DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(12_000)
-                .setReadTimeoutMs(12_000)
+            OkHttpDataSource.Factory(IptvNet.IPTV_HTTP)
                 .setUserAgent(hdrUa ?: playerUa())
                 .setDefaultRequestProperties(otherHdrs)
         val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))

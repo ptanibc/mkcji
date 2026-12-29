@@ -31,11 +31,16 @@ object IptvNet {
      *  isi se — koi bhi sflex request isse hat ke UA na bheje (warna WAF 403-poison). */
     const val TIVIMATE_UA = "okhttp/5.5.1"
     val IPTV_UAS = listOf("okhttp/5.5.1", "VLC/3.0.21", "okhttp/4.12.0", DESKTOP_UA)
+    /** v2.77 — chain order WAF-minimal (live-tested 2026-12-29 clean IP):
+     *  - SFlex-Vzy/playlist.php: okhttp/5.5.1 = 403 (Apache UA rule), VLC/3.0.21 = 200
+     *  - Sflex-Jio/ZioTvPlus.php: okhttp/5.5.1 = 200 (pehla hi TiviMate-exact)
+     *  - manifest.mpd: sab UA ka 302. Isliye okhttp pehla, VLC doosra — VZY ek hi retry me
+     *    chal jata hai, beech ka Chrome/DESKTOP attempt (403+WAF hit) hata diya gaya hai. */
     val IPTV_PLAY_UAS = listOf(
         "okhttp/5.5.1",   // TiviMate dex UA — sflex Zio panel + playlist verified
-        DESKTOP_UA,       // Chrome — 3no working apps ka proven UA (v2.69); Zio+VZY panel OK
-        "VLC/3.0.21",     // sflex panel verified (VZY playlist okhttp pe 403, VLC pe 200)
-        "TiviMate/6.0.0", // rctv module v2.67 ka TiviMate candidate — chain me missing tha
+        "VLC/3.0.21",     // VZY playlist/panel pe okhttp 403, VLC 200 (live-tested)
+        DESKTOP_UA,       // Chrome — 3no working apps ka proven UA (v2.69)
+        "TiviMate/6.0.0", // rctv module v2.67 ka TiviMate candidate
         "okhttp/4.12.0",
         JIO_UA            // Jio official app UA — Akamai pe reject ho sakta hai (v2.69), last
     )

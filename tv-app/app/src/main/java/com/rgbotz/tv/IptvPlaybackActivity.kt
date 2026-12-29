@@ -528,11 +528,13 @@ class IptvPlaybackActivity : BaseActivity() {
     private fun playerUa(): String =
         IptvNet.IPTV_UAS[uaIdx.coerceIn(0, IptvNet.IPTV_UAS.lastIndex)]
 
-    /** Playback UA chain (v2.72 403-fix): channel ka apna KODIPROP/EXTVLCOPT UA pehle, phir IptvNet.IPTV_PLAY_UAS pura set.
+    /** Playback UA chain (v2.77): TiviMate-exact pehla (okhttp/5.5.1), VLC doosra (VZY panel
+     *  pe okhttp=403/VLC=200 — live-tested), phir channel ka apna KODIPROP UA, baaki fallback.
      *  uaIdx isi chain me ghoomta hai (onPlayerError). */
     private fun iptvUaChain(): List<String> {
         val hdrUa = ch.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value
-        return (listOfNotNull(hdrUa) + IptvNet.IPTV_PLAY_UAS).distinct()
+        return (listOf(IptvNet.TIVIMATE_UA, "VLC/3.0.21") + listOfNotNull(hdrUa) +
+            IptvNet.IPTV_PLAY_UAS.filter { it != IptvNet.TIVIMATE_UA && it != "VLC/3.0.21" }).distinct()
     }
 
     private fun iptvUa(): String {
@@ -632,16 +634,12 @@ class IptvPlaybackActivity : BaseActivity() {
             tmPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
         }
         override fun onPlayerError(error: PlaybackException) {
-            // Error chain: UA failover (poora chain) -> backup playlist stream -> fresh link -> error panel
-            // v2.76 — 403-class error par poora UA-chain mat ghumao: 403 = sflex ne request
-            // REJECT ki (WAF/stale), aur UA badalne se wahi URL phir 403 hi dega — FRESH
-            // PLAYLIST hi asli fix hai. 2 UA try ke baad seedha freshRetry (hamming kam).
-            val causeMsg = error.cause?.message ?: ""
-            val http403 = causeMsg.contains("403")
-            if (http403 && uaIdx >= 1 && !freshRetried) {
-                freshRetry()
-                return
-            }
+            // Error chain: UA failover (har 403-retry khud naya 302/token leta hai — sflex
+            // manifest har request par fresh __hdnea__ deta hai) -> backup playlist stream ->
+            // fresh playlist fetch -> error panel.
+            // v2.77 — v2.76 wala "403 par chain chhod ke seedha fresh-fetch" HATA diya: VZY panel
+            // pe okhttp=403/VLC=200 hai, isliye pehle chain ghumaana SAHI hai (VLC doosre par hi
+            // chal jata hai); fresh-fetch beech me daalne se hi 3-4 extra WAF-hit ho rahe the.
             if (uaIdx < iptvUaLastIndex()) {
                 uaIdx++
                 loadingText.text = "${ch.name} — doosre player UA se try kar rahe hain…"
@@ -654,7 +652,7 @@ class IptvPlaybackActivity : BaseActivity() {
                 loadingText.text = "${ch.name} — backup playlist se try kar rahe hain…"
                 play(ch.backup)
             } else if (!freshRetried) {
-                // v2.65 — sflex CDN tokens 6h me expire: list dobara fetch karke FRESH URL
+                // sflex CDN tokens 6h me expire: list dobara fetch karke FRESH URL
                 freshRetry()
             } else {
                 val msg = error.cause?.message ?: error.errorCodeName

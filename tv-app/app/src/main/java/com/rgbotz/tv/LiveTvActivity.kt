@@ -686,13 +686,17 @@ object LiveLogo {
         exec.submit {
             try {
                 if (iv.tag != url) return@submit
-                val c = URL(url).openConnection() as HttpURLConnection
-                c.connectTimeout = 10_000; c.readTimeout = 10_000
-                c.setRequestProperty("User-Agent", Channels.UA)
-                val data = c.inputStream.use { it.readBytes() }
-                val bm = Thumbs.decodeBytes(data, 220) ?: return@submit
-                mem.put(url, bm)
-                main.post { if (iv.tag == url) iv.setImageBitmap(bm) }
+                // v2.77 — LiveLogo bhi OkHttp + okhttp/5.5.1 UA (pehle HttpURLConnection + Mi-TV UA:
+                // sflex-hosted logo URLs par WAF hit — v2.63 wala blocked fingerprint)
+                val req = okhttp3.Request.Builder().url(url)
+                    .header("User-Agent", IptvNet.TIVIMATE_UA).build()
+                IptvNet.IPTV_HTTP.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@submit
+                    val data = resp.body?.bytes() ?: return@submit
+                    val bm = Thumbs.decodeBytes(data, 220) ?: return@submit
+                    mem.put(url, bm)
+                    main.post { if (iv.tag == url) iv.setImageBitmap(bm) }
+                }
             } catch (_: Throwable) {}
         }
     }
