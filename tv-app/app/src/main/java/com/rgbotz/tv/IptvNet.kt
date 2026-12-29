@@ -52,14 +52,51 @@ object IptvNet {
      *  dikhata hai — pata chalta hai 403/451 KIS hop par: sflex panel / jio CDN / license). */
     @Volatile var lastFailure: String = ""
 
+    /** v2.79 — Jio Akamai token (__hdnea__) per host. sflex panel ka 302 Location token sirf
+     *  QUERY me deta hai — ExoPlayer ke segment/playlist requests BaseURL se bina token jaate
+     *  hain (acl=/bpk-tv/<ch>/* segments ko bhi cover karta hai) => Akamai 401 Unauthorized.
+     *  Jio ke official apps (aur hamare Live TV workers) token COOKIE se bhejte hain — same yahan. */
+    private val hdneaTokens = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     val IPTV_HTTP: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
         .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .addInterceptor(object : okhttp3.Interceptor {
+            override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+                val req = chain.request()
+                val host = req.url.host
+                val tok = req.url.queryParameter("__hdnea__")
+                if (tok != null) hdneaTokens[host] = tok      // manifest/redirect URL se token yaad
+                val known = tok ?: hdneaTokens[host]
+                val enriched = if (known != null && tok == null) {
+                    val url = req.url.newBuilder().setQueryParameter("__hdnea__", known).build()
+                    val prev = req.header("Cookie")?.let { "$it; " } ?: ""
+                    req.newBuilder().url(url).header("Cookie", prev + "__hdnea__=" + known).build()
+                } else req
+                val resp = chain.proceed(enriched)
+                // sflex 302 ko OkHttp ANDAR follow karta hai — token wali asli request (CDN)
+                // yahan response.request par dikhti hai, original request par nahi
+                val rt = resp.request.url.queryParameter("__hdnea__")
+                if (rt != null) hdneaTokens[resp.request.url.host] = rt
+                return resp
+            }
+        })
         .eventListener(object : okhttp3.EventListener() {
             override fun responseHeadersEnd(call: okhttp3.Call, response: okhttp3.Response) {
                 if (!response.isSuccessful) {
-                    lastFailure = call.request().url.host + " HTTP " + response.code
+                    // v2.79 — call.request() ORIGINAL url deta hai (redirect se pehle wala);
+                    // response.request wali asli request hai jisne ye code diya. Path + token
+                    // ki bachi hui validity (min, negative = expired) bhi — agla report se
+                    // seedha pata chalta hai ki 401 manifest par tha ya segment par.
+                    val u = response.request.url
+                    val tokMin = u.queryParameter("__hdnea__")?.let { t ->
+                        Regex("~exp=(\\d+)").find(t)?.groupValues?.get(1)?.toLongOrNull()?.let { exp ->
+                            (exp * 1000 - System.currentTimeMillis()) / 60000
+                        }
+                    }
+                    val tokNote = if (tokMin != null) " tok:${tokMin}m" else ""
+                    lastFailure = u.host + " HTTP " + response.code + " " + u.encodedPath.takeLast(28) + tokNote
                 }
             }
 
