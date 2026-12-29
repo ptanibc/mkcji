@@ -8,7 +8,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
-import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -95,6 +94,16 @@ object Iptv {
         val notes = ArrayList<String>(pls.size)
         for ((pl, f) in futs) try {
             val (l, err) = f.get(90, TimeUnit.SECONDS)
+            // v2.83 — M3U header ka x-tvg-url apne aap set (TiviMate jaisa) — sirf khali epg me;
+            // /iptv epg se manually diya gaya URL override rehta hai
+            if (pl.epg.isEmpty()) {
+                val tvg = urlVariants(pl.url).firstNotNullOfOrNull { s -> IptvNet.headerTvg(s).ifEmpty { null } } ?: ""
+                if (tvg.isNotEmpty()) {
+                    val cur = lists(ctx).toMutableList()
+                    val i = cur.indexOfFirst { it.url == pl.url }
+                    if (i >= 0) { cur[i] = Pls(pl.name, pl.url, tvg); save(ctx, cur) }
+                }
+            }
             if (err.isNotEmpty()) notes.add("✗ ${pl.name}: $err")
             else if (l.isEmpty()) notes.add("✗ ${pl.name}: 0 channels — playlist khali/HTML/redirect hai (URL browser me kholke dekho)")
             else notes.add("✓ ${pl.name}: ${l.size} channels")
@@ -292,8 +301,12 @@ object Iptv {
         App.inst.io.launch {
             val m = HashMap<String, MutableList<IptvProg>>()
             for (u in urls) {
-                val text = try { getText(u, 60_000) } catch (_: Throwable) { "" }
-                if (text.isNotEmpty()) parseEpg(text, want, m)
+                // v2.83 — stream-parse + .gz auto-gunzip (sflex x-tvg-url = epg.xml.gz)
+                val st = try { epgStream(u) } catch (_: Throwable) { null }
+                if (st != null) {
+                    parseEpg(st, want, m)
+                    try { st.close() } catch (_: Throwable) {}
+                }
             }
             synchronized(epgLock) { epg = m; epgTs = System.currentTimeMillis() }
             main.post { onEpg?.invoke() }
@@ -336,10 +349,11 @@ object Iptv {
         return "${hm(cur.st)} ${cur.t.take(44)}" + (nx?.let { "  ▸ ${it.take(26)}" } ?: "")
     }
 
-    private fun parseEpg(text: String, want: Set<String>, out: HashMap<String, MutableList<IptvProg>>) {
+    private fun parseEpg(raw: java.io.InputStream, want: Set<String>, out: HashMap<String, MutableList<IptvProg>>) {
         try {
             val xp = XmlPullParserFactory.newInstance().newPullParser()
-            xp.setInput(StringReader(text))
+            // v2.83 — stream parse: bade .xml.gz par bhi OOM nahi (poora text memory me nahi)
+            xp.setInput(java.io.BufferedInputStream(raw, 64 * 1024), null)
             var ev = xp.eventType
             var key = ""; var st = 0L; var en = 0L; var sb: StringBuilder? = null; var inT = false
             while (ev != XmlPullParser.END_DOCUMENT) {
@@ -406,6 +420,22 @@ object Iptv {
             c.outputStream.use { it.write(body.toByteArray()) }
             c.responseCode; c.disconnect()
         } catch (_: Throwable) {}
+    }
+
+    /** v2.83 — EPG STREAM: .gz (sflex x-tvg-url = epg.xml.gz) auto-gunzip, warna raw stream.
+     *  Poora body memory me nahi aata — parseEpg stream se khelta hai (OOM-safe). */
+    private fun epgStream(u: String): java.io.InputStream {
+        val resp = IptvNet.getStreamOk(u, IptvNet.IPTV_UAS[0], 60_000)
+        val body = resp.body?.byteStream()
+        if (body == null) { try { resp.close() } catch (_: Throwable) {}; throw java.io.IOException("empty body") }
+        val pb = java.io.PushbackInputStream(body, 2)
+        val h = ByteArray(2); val n = pb.read(h)
+        if (n == 2 && h[0] == 0x1F.toByte() && h[1] == 0x8B.toByte()) {
+            pb.unread(h)
+            return try { java.util.zip.GZIPInputStream(pb) } catch (e: Throwable) { try { pb.close() } catch (_: Throwable) {}; throw e }   // close -> body -> resp release
+        }
+        if (n > 0) pb.unread(h, 0, n)
+        return pb
     }
 
     /** v2.71 — EPG/Telegram fetch bhi TiviMate transport (OkHttp) se — panels ka xmltv.php

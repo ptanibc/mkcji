@@ -120,6 +120,23 @@ object IptvNet {
         }
     }
 
+    /** v2.83 — response STREAM (EPG .xml.gz stream-parse ke liye — poora body memory me nahi).
+     *  Caller Response ko close kare (body stream close karne par release ho jata hai). */
+    fun getStreamOk(url: String, ua: String, timeoutMs: Int = 20_000): okhttp3.Response {
+        val client = IPTV_HTTP.newBuilder()
+            .connectTimeout(12L, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", ua).build()
+        val resp = client.newCall(req).execute()
+        if (!resp.isSuccessful) {
+            val code = resp.code
+            try { resp.close() } catch (_: Throwable) {}
+            throw java.io.IOException("HTTP $code")
+        }
+        return resp
+    }
+
     /**
      * v2.78 — ClearKey license fetcher (IPTV + Live TV dono use karte hain).
      *
@@ -218,6 +235,11 @@ object IptvNet {
         return byName.values.toList()
     }
 
+    /** v2.83 — M3U header ka x-tvg-url/url-tvg (source-url -> EPG url). TiviMate isi se EPG
+     *  automatic leta hai — parseM3U ke saath capture, Iptv.fetch playlist ke khali epg me daalta hai. */
+    private val tvgBySrc = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun headerTvg(source: String): String = tvgBySrc[source] ?: ""
+
     private fun fetchStatic(sources: List<String>): List<Channel> {
         // v2.76 — SEQUENTIAL (TiviMate jaisa): pehla source jo channels de wahi final —
         // parallel me dusre variant ka extra sflex-hit WAF/rate-limit poison karta tha.
@@ -228,6 +250,10 @@ object IptvNet {
                 try {
                     // v2.71 — TiviMate transport: OkHttp (getTextOk), HttpURLConnection nahi
                     val text = getTextOk(s, ua, 20_000)
+                    // v2.83 — M3U header ka EPG url capture (x-tvg-url / url-tvg) — TiviMate
+                    // isi se EPG automatic leta hai; Iptv.fetch isse playlist ke khali epg me daalta hai
+                    val tvg = Regex("(?:x-tvg-url|url-tvg)=\"([^\"]+)\"").find(text.substringBefore('\n'))?.groupValues?.get(1) ?: ""
+                    if (tvg.isNotEmpty()) tvgBySrc[s] = tvg
                     // M3U pehchano (sflex + iptv-org); JSON list (npoint/workers) yahan parse NAHI hota - agla UA
                     parsed = if (text.contains("#EXTM3U") || text.contains("#EXTINF")) {
                         val filtered = if (s.contains("iptv-org.github.io")) indiaOnly(text) else text
