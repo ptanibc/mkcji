@@ -38,15 +38,6 @@ class NewYearFireworks(context: Context) : View(context) {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    /** Gate: 3 Jan 2027 00:00 IST (2 Jan ka end) tak true. */
-    fun shouldShow(): Boolean {
-        val tz = java.util.TimeZone.getTimeZone("Asia/Kolkata")
-        val now = java.util.Calendar.getInstance(tz)
-        val end = java.util.Calendar.getInstance(tz).apply {
-            clear(); set(2027, java.util.Calendar.JANUARY, 3, 0, 0, 0)
-        }
-        return now.before(end)
-    }
 
     private fun dp(v: Float) = v * resources.displayMetrics.density
 
@@ -117,5 +108,18 @@ class NewYearFireworks(context: Context) : View(context) {
                 dp(1.5f) + rnd.nextFloat() * dp(1.3f)))
         }
         if (parts.size > 240) parts.subList(0, parts.size - 240).clear()
+    }
+
+    companion object {
+        /** Gate: 3 Jan 2027 00:00 IST (2 Jan ka end) tak true. MainActivity isse PEHLE check
+         *  karta hai (overlay lagana hai ya nahi); onDraw bhi isi se khud re-check karta hai. */
+        fun shouldShow(): Boolean {
+            val tz = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+            val now = java.util.Calendar.getInstance(tz)
+            val end = java.util.Calendar.getInstance(tz).apply {
+                clear(); set(2027, java.util.Calendar.JANUARY, 3, 0, 0, 0)
+            }
+            return now.before(end)
+        }
     }
 }
