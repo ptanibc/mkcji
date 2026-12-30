@@ -33,6 +33,16 @@ class MainActivity : BaseActivity() {
         recent.adapter = adapter
         recent.itemAnimator = null
 
+        // v2.84 — New Year fireworks OVERLAY — sirf HOME screen (MainActivity) par, 2 Jan 2027
+        // IST tak (NewYearFireworks khud date-check karta hai; uske baad blank, agle build me hatana).
+        // TV-safe: overlay focusable/clickable NAHI — tiles/remote navigation waise hi chalte hain.
+        if (NewYearFireworks.shouldShow()) {
+            val fwRoot = findViewById<android.view.ViewGroup>(android.R.id.content)
+            fwRoot.addView(NewYearFireworks(this), android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+
         val tiles = listOf(R.id.tileVideos, R.id.tileMusic, R.id.tilePhotos, R.id.tileIPTV, R.id.tileTV)
         tiles.forEach { val t = findViewById<View>(it); t.findViewWithTag<View>("clip").clipToOutline = true; Focus.grow(t, 1.05f) }
         findViewById<View>(R.id.tileVideos).setOnClickListener { Nav.browse(this, "videos") }
