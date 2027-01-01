@@ -91,7 +91,9 @@ class IptvBrowseActivity : BaseActivity() {
             { ch -> playFromHome(ch) },
             { guideSearchDialog() },
             { addDialog() },
-            { removeDialog() })
+            { removeDialog() },
+            { epgAddDialog() },
+            { epgRefresh() })
         addContentView(home!!.view(), android.view.ViewGroup.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.MATCH_PARENT))
@@ -402,6 +404,30 @@ class IptvBrowseActivity : BaseActivity() {
                 reload()
             }
         }
+    }
+
+    /** v2.91 — gear > EPG URL add karo: manual XMLTV (jitna bhi source, display-name se
+     *  channels match hote hain). Last added playlist par lagta hai (bot wala hi rule). */
+    private fun epgAddDialog() {
+        val et = EditText(this)
+        et.hint = "XMLTV url (…/epg.xml.gz ya guide.xml)"
+        et.setSingleLine(true)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("EPG URL")
+            .setView(et)
+            .setPositiveButton("Set") { _, _ ->
+                val u = et.text.toString().trim()
+                if (u.isNotEmpty()) handleAddInput("/iptv epg $u")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** v2.91 — gear > EPG refresh: TTL skip karke ABHI dobara fetch/parse (partial updates). */
+    private fun epgRefresh() {
+        if (iptvMaster.isEmpty()) { android.widget.Toast.makeText(this, "Pehle playlist add karo", android.widget.Toast.LENGTH_SHORT).show(); return }
+        android.widget.Toast.makeText(this, "EPG refresh ho raha hai…", android.widget.Toast.LENGTH_SHORT).show()
+        App.inst.io.launch { Iptv.epgEnsure(this@IptvBrowseActivity, iptvMaster, force = true) }
     }
 
     private fun open(list: List<Channel>, index: Int) {

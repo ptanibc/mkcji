@@ -52,6 +52,8 @@ class IptvHome(
     private val onSearch: () -> Unit,
     private val onAdd: () -> Unit,
     private val onRemove: () -> Unit,
+    private val onEpgAdd: () -> Unit,
+    private val onEpgRefresh: () -> Unit,
 ) {
     private val cBg = Color.parseColor("#0B0E14")
     private val cCard = Color.parseColor("#161C26")
@@ -417,13 +419,25 @@ class IptvHome(
 
     private fun num(ch: Channel): Int = master.indexOfFirst { it === ch } + 1
 
-    /** v2.89 — top-right gear menu: in-app playlist add/remove. */
+    /** v2.89 — top-right gear menu: in-app playlist add/remove. v2.91 — EPG add/refresh bhi. */
     private fun settingsMenu() {
+        val has = Iptv.lists(act).isNotEmpty()
         val items = mutableListOf("＋  Playlist add karo")
-        if (Iptv.lists(act).isNotEmpty()) items.add("✕  Playlist remove karo")
+        if (has) {
+            items.add("✕  Playlist remove karo")
+            items.add("＋  EPG URL add karo (manual XMLTV)")
+            items.add("⟳  EPG refresh (abhi)")
+        }
         android.app.AlertDialog.Builder(act)
             .setTitle("IPTV settings")
-            .setItems(items.toTypedArray()) { _, w -> if (w == 0) onAdd() else onRemove() }
+            .setItems(items.toTypedArray()) { _, w ->
+                when {
+                    w == 0 -> onAdd()
+                    w == 1 && has -> onRemove()
+                    w == 2 && has -> onEpgAdd()
+                    w == 3 && has -> onEpgRefresh()
+                }
+            }
             .show()
     }
 

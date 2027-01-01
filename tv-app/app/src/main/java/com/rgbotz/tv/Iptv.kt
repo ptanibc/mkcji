@@ -292,10 +292,10 @@ object Iptv {
     var onEpg: (() -> Unit)? = null
 
     /** Stale/empty ho to background me XMLTV fetch+parse (channels ke tvg-id/naam hi rakhta hai). */
-    fun epgEnsure(ctx: Context, channels: List<Channel>) {
+    fun epgEnsure(ctx: Context, channels: List<Channel>, force: Boolean = false) {
         val urls = lists(ctx).mapNotNull { it.epg.takeIf { e -> e.isNotEmpty() } }
         if (urls.isEmpty()) return
-        if (System.currentTimeMillis() - epgTs < EPG_TTL && epg.isNotEmpty()) return
+        if (!force && System.currentTimeMillis() - epgTs < EPG_TTL && epg.isNotEmpty()) return
         val want = HashSet<String>()
         for (ch in channels) {
             if (ch.id.isNotEmpty()) want.add(normKey(ch.id))
@@ -399,9 +399,19 @@ object Iptv {
             var ev = xp.eventType
             var key = ""; var st = 0L; var en = 0L; var sb: StringBuilder? = null; var inT = false
             var scanned = 0   // v2.89 — partial-update counter
+            // v2.91 — XMLTV <channel> display-name -> HAMARA channel key (iptv-org jaise
+            // sources ke ids hamare tvg-id se match nahi hote; display-name se map hota hai)
+            val id2want = HashMap<String, String>()
+            var curXid = ""
+            var dn: StringBuilder? = null
             while (ev != XmlPullParser.END_DOCUMENT) {
                 when (ev) {
                     XmlPullParser.START_TAG -> when (xp.name) {
+                        "channel" -> {
+                            curXid = xp.getAttributeValue(null, "id") ?: ""
+                            dn = StringBuilder()
+                        }
+                        "display-name" -> if (curXid.isNotEmpty()) { dn = dn ?: StringBuilder(); dn.append(xp.text).append('\n') }
                         "programme" -> {
                             key = normKey(xp.getAttributeValue(null, "channel") ?: "")
                             st = tvTime(xp.getAttributeValue(null, "start"))
@@ -416,10 +426,19 @@ object Iptv {
                     XmlPullParser.TEXT -> if (inT) sb?.append(xp.text)
                     XmlPullParser.END_TAG -> when (xp.name) {
                         "title" -> inT = false
+                        "channel" -> {
+                            val xid = key0(curXid)
+                            dn?.toString()?.trim()?.split('\n')?.forEach { d1 ->
+                                val nk = key0(d1)
+                                if (xid.isNotEmpty() && nk.isNotEmpty() && want.contains(nk)) id2want[xid] = nk
+                            }
+                            dn = null; curXid = ""
+                        }
                         "programme" -> {
                             val t = sb?.toString()?.trim()
-                            if (!t.isNullOrEmpty() && en > st && want.contains(key)) {
-                                val l = out.getOrPut(key) { mutableListOf() }
+                            val tgt = id2want[key] ?: key.takeIf { want.contains(it) }
+                            if (!t.isNullOrEmpty() && en > st && tgt != null) {
+                                val l = out.getOrPut(tgt) { mutableListOf() }
                                 if (l.size < 200) l.add(IptvProg(st, en, t))
                             }
                             sb = null; inT = false
@@ -432,7 +451,9 @@ object Iptv {
         } catch (_: Throwable) {}
     }
 
-    /** "20261226150000 +0530" → epoch ms (timezone offset GMT se minus — UTC nikalna). */
+    private fun key0(s: String) = normKey(s)
+
+    /** "20261226150000 +0530" -> epoch ms (timezone offset GMT se minus — UTC nikalna). */
     private fun tvTime(s0: String?): Long {
         val s = s0?.trim() ?: return 0
         val m = Regex("^(\\d{4})(\\d{2})(\\d{2})(\\d{2})?(\\d{2})?(\\d{2})?\\s*([+-]\\d{4})?").find(s) ?: return 0

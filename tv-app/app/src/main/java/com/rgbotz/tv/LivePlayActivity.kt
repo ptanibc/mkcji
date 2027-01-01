@@ -9,6 +9,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.ProgressBar
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -82,7 +83,12 @@ class LivePlayActivity : BaseActivity() {
         @Volatile var queue: List<Channel> = emptyList()
     }
 
-    private val hide = Runnable { if (player?.isPlaying == true) controls.visibility = View.GONE }
+    private val hide = Runnable {
+        if (player?.isPlaying == true) {
+            controls.visibility = View.GONE
+            showEpgStrip()   // v2.91 — controls gaye to niche EPG strip (8s baad apne aap hat)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -672,7 +678,62 @@ class LivePlayActivity : BaseActivity() {
 
     // ---------- controls ----------
     private fun togglePlay() { val p = player ?: return; if (p.isPlaying) p.pause() else p.play(); poke() }
-    private fun poke() { h.removeCallbacks(hide); h.postDelayed(hide, 5000) }
+    private fun poke() {
+        h.removeCallbacks(hide); h.postDelayed(hide, 5000)
+        // v2.91 — user interact kar raha hai: EPG strip turant hat (controls/tm ke saath na lade)
+        epgStrip?.let { it.animate().alpha(0f).setDuration(200).withEndAction { it.visibility = android.view.View.GONE }.start() }
+        h.removeCallbacks(epgStripHide)
+    }
+
+    // v2.91 — LIVE TV EPG strip: channel play hone par NICHE ab-chal-raha program + Next.
+    // "agar wha ke server me ho tabh hi" — EPG data na ho (Iptv.hasEpg() false ya is channel
+    // ka program na mile) to KUCH NAHI dikhta. 8s baad apne aap hat jata hai.
+    private var epgStrip: android.widget.LinearLayout? = null
+    private val epgStripHide = Runnable {
+        epgStrip?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction { epgStrip?.visibility = android.view.View.GONE }?.start()
+    }
+
+    private fun showEpgStrip() {
+        if (!Iptv.hasEpg()) return
+        val c = ch
+        val now = System.currentTimeMillis()
+        val p = Iptv.programAt(c, now) ?: return
+        var l = epgStrip
+        if (l == null) {
+            val den = resources.displayMetrics.density
+            fun d(v: Int) = (v * den).toInt()
+            l = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xE6121620.toInt()); cornerRadius = 12 * den
+                }
+                setPadding(d(14), d(10), d(14), d(10))
+            }
+            val t1 = TextView(this).apply {
+                textSize = 13f; setTextColor(android.graphics.Color.WHITE)
+                setTypeface(typeface, android.graphics.Typeface.BOLD); Fonts.apply(this)
+            }
+            val t2 = TextView(this).apply {
+                textSize = 11.5f; setTextColor(android.graphics.Color.parseColor("#9AA6B4")); Fonts.apply(this)
+            }
+            l.addView(t1); l.addView(t2)
+            l.tag = t1 to t2
+            (findViewById<ViewGroup>(android.R.id.content)).addView(
+                l, android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { gravity = android.view.Gravity.BOTTOM; setMargins(d(18), 0, d(18), d(22)) })
+            epgStrip = l
+        }
+        val (t1, t2) = l.tag as Pair<TextView, TextView>
+        val min = ((p.en - now).coerceAtLeast(0)) / 60000
+        t1.text = "▶  ${p.t}"
+        t2.text = "${Iptv.fmtHM(p.st)} – ${Iptv.fmtHM(p.en)}  ·  $min min left" +
+            (Iptv.programNext(c, p.en)?.let { "   ·   Next: ${it.t.take(32)}" } ?: "")
+        l.alpha = 0f; l.visibility = android.view.View.VISIBLE
+        l.animate().alpha(1f).setDuration(250).start()
+        h.removeCallbacks(epgStripHide)
+        h.postDelayed(epgStripHide, 8000)
+    }
     private fun showControls() { controls.visibility = View.VISIBLE; btnPlay.requestFocus(); poke() }
 
     private fun zap(delta: Int) {
