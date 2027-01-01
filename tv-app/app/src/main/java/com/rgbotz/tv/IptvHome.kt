@@ -49,7 +49,6 @@ import java.util.Locale
 class IptvHome(
     private val act: Activity,
     private val onPlay: (Channel) -> Unit,
-    private val onOpenGuide: () -> Unit,
     private val onSearch: () -> Unit,
     private val onAdd: () -> Unit,
     private val onRemove: () -> Unit,
@@ -337,10 +336,6 @@ class IptvHome(
         btns.addView(View(act), LinearLayout.LayoutParams(dp(10), 1))
         btnFav = btn("★  Favourite", cCard)
         btns.addView(btnFav)
-        btns.addView(View(act), LinearLayout.LayoutParams(dp(10), 1))
-        val btnInfo = btn("ⓘ  Info", cCard)
-        btnInfo.setOnClickListener { onOpenGuide() }
-        btns.addView(btnInfo)
         btnWatch.setOnClickListener { shown.getOrNull(focusPos)?.let { onPlay(it) } }
         btnFav.setOnClickListener { shown.getOrNull(focusPos)?.let { toggleFav(it) } }
         right.addView(btns)
@@ -377,6 +372,9 @@ class IptvHome(
 
     fun currentList(): List<Channel> = shown
 
+    /** v2.90 — search dialog prefill (activity ek hi query dono jagah deta hai). */
+    fun currentQuery(): String = query
+
     /** fav toggle / EPG refresh ke baad — sirf adapters + info. */
     fun refresh() {
         if (!this::root.isInitialized) return
@@ -390,6 +388,19 @@ class IptvHome(
         query = ""
         applyFilter()
         return true
+    }
+
+    /** v2.90 — failure/reload ke baad focus wapas VISIBLE UI par (hidden purana fallback
+     *  btnRetry.requestFocus() focus chheen leta tha — home ke neeche chhupa hai). */
+    fun focusList() {
+        if (shown.isNotEmpty()) {
+            chList.post {
+                (chList.findViewHolderForAdapterPosition(focusPos)?.itemView
+                    ?: chList.getChildAt(0))?.requestFocus()
+            }
+        } else if (emptyBox.visibility == View.VISIBLE && emptyBox.childCount > 1) {
+            emptyBox.post { emptyBox.getChildAt(1).requestFocus() }
+        }
     }
 
     fun resume() {

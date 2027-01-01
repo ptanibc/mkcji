@@ -282,6 +282,10 @@ object Iptv {
     private val epgLock = Any()
     private var epg = HashMap<String, MutableList<IptvProg>>()   // key = normKey(tvg-id|channel)
     private var epgTs = 0L
+    /** v2.90 — EPG fetch fail hone ki wajah (UI me "load ho raha hai" hamesha na dikhe). */
+    @Volatile var epgErr: String = ""
+        private set
+    @Volatile private var lastReported = ""
     private val main = Handler(Looper.getMainLooper())
 
     /** EPG aane ke baad cards refresh karna — LiveTvActivity set karta hai. */
@@ -305,20 +309,44 @@ object Iptv {
             val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, urls.size).coerceAtLeast(1))
             for (u in urls) pool.execute {
                 val m = HashMap<String, MutableList<IptvProg>>()
-                val st = try { epgStream(u) } catch (_: Throwable) { null }
-                if (st == null) return@execute
                 var lastUi = 0L
-                parseEpg(st, want, m) { partial ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastUi >= 2000) {
-                        lastUi = now
-                        synchronized(epgLock) { for ((k, v) in partial) epg[k] = v.toMutableList() }
-                        main.post { onEpg?.invoke() }
+                var got = false
+                val tried = StringBuilder()
+                // v2.90 — FALLBACK: sflex.fun (M3U header ka proxy) fail ho to seedha Jio origin
+                val candidates = if (u.contains("sflex.fun"))
+                    listOf(u, u.replace("sflex.fun/", ""))
+                else listOf(u)
+                for (cand in candidates) {
+                    if (got) break
+                    val st = try { epgStream(cand) } catch (t: Throwable) {
+                        tried.append(cand.substringAfter("//").substringBefore('/').take(22)
+                            + ": " + (t.message ?: t.javaClass.simpleName) + "; ")
+                        null
                     }
+                    if (st == null) continue
+                    parseEpg(st, want, m) { partial ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastUi >= 2000) {
+                            lastUi = now
+                            synchronized(epgLock) { for ((k, v) in partial) epg[k] = v.toMutableList() }
+                            main.post { onEpg?.invoke() }
+                        }
+                    }
+                    try { st.close() } catch (_: Throwable) {}
+                    got = true
                 }
-                try { st.close() } catch (_: Throwable) {}
-                synchronized(epgLock) { for ((k, v) in m) epg[k] = v.toMutableList() }   // tail bhi merge
-                main.post { onEpg?.invoke() }
+                if (got) {
+                    synchronized(epgLock) { for ((k, v) in m) epg[k] = v.toMutableList() }
+                    epgErr = ""
+                    main.post { onEpg?.invoke() }
+                } else {
+                    epgErr = ("EPG load fail - " + tried.toString()).take(180)
+                    if (epgErr != lastReported) {
+                        lastReported = epgErr
+                        try { Report.send("iptv_epg", "IPTV EPG load fail", epgErr) } catch (_: Throwable) {}
+                    }
+                    main.post { onEpg?.invoke() }
+                }
             }
             pool.shutdown()
             synchronized(epgLock) { epgTs = System.currentTimeMillis() }

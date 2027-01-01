@@ -41,11 +41,8 @@ class IptvBrowseActivity : BaseActivity() {
 
     private var all: List<Channel> = emptyList()
     private var iptvMaster: List<Channel> = emptyList()
-    private lateinit var guideBox: FrameLayout
-    private var guide: IptvGuide? = null
-    // v2.87 — NAYA NextGenTV-style home screen + TiviMate guide ab "Info" se khulta hai
+    // v2.87 — NAYA NextGenTV-style home screen (v2.90: purana TiviMate guide/UI POORA hata diya)
     private var home: IptvHome? = null
-    private var guideMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,16 +84,11 @@ class IptvBrowseActivity : BaseActivity() {
             App.inst.prefs.iptvFavs = App.inst.prefs.tvFavs
             App.inst.prefs.iptvFavsSeeded = true
         }
-        guideBox = findViewById(R.id.guideBox)
-        guide = IptvGuide(this, { ch -> playFromGuide(ch) }, { addDialog() }, { guideSearchDialog() }, { removeDialog() })
-        guideBox.addView(guide!!.view())
-
         // v2.87 — NAYA IPTV HOME (user ka NextGenTV-style design): top bar (logo+search+time)
         // + Categories sidebar (counts) + numbered channel list (logo + ★) + right panel
         // (preview + Now Playing/Next + Watch/Favourite/Info). TiviMate EPG guide "ⓘ Info" se.
         home = IptvHome(this,
             { ch -> playFromHome(ch) },
-            { openGuide() },
             { guideSearchDialog() },
             { addDialog() },
             { removeDialog() })
@@ -117,8 +109,7 @@ class IptvBrowseActivity : BaseActivity() {
         findViewById<View>(R.id.footer).visibility = View.GONE
         sub.visibility = View.GONE
         search.visibility = View.GONE
-        guideBox.visibility = View.GONE   // v2.87 — default ab IptvHome; guide "ⓘ Info" se
-        Iptv.onEpg = { guide?.refreshEpg(); home?.refresh() }   // EPG aate hi dono refresh
+        Iptv.onEpg = { home?.refresh() }   // EPG aate hi refresh
         // playlist na ho to purana cache bhi NA dikhao (removed channels) — fresh reload
         val cached = if (Iptv.lists(this).isEmpty()) emptyList() else IptvNet.loadCache(this)
         iptvMaster = cached
@@ -149,7 +140,6 @@ class IptvBrowseActivity : BaseActivity() {
                     iptvMaster = list
                     all = iptvFilter()
                     afterData()
-                    if (guideMode) guideBox.visibility = View.VISIBLE   // v2.87 — home default hai
                 } else if (all.isEmpty() || Iptv.lists(this@IptvBrowseActivity).isEmpty()) {
                     // playlists remove ho gayi to stale channels bhi hatao
                     if (Iptv.lists(this@IptvBrowseActivity).isEmpty() && iptvMaster.isNotEmpty()) {
@@ -157,16 +147,15 @@ class IptvBrowseActivity : BaseActivity() {
                         all = emptyList()
                         afterData()
                     }
-                    guideBox.visibility = View.GONE   // playlist nahi / fetch fail — instructions
                     iptvEmpty()
+                    home?.focusList()   // v2.90 — focus VISIBLE home par wapas
                 }
             }
         }
     }
 
     private fun afterData() {
-        guide!!.setData(iptvMaster)   // guide refresh (ⓘ Info se khulta hai)
-        home?.setData(iptvMaster)     // v2.87 — naye home screen ko bhi
+        home?.setData(iptvMaster)     // naye home screen ko data
         applyFilter()
     }
 
@@ -427,64 +416,37 @@ class IptvBrowseActivity : BaseActivity() {
         if (i >= 0) open(list, i)
     }
 
-    /** v2.87 — Info/EPG: TiviMate guide mode (BACK = wapas naye home par). */
-    private fun openGuide() {
-        guideMode = true
-        home?.pause()
-        home?.view()?.visibility = View.GONE
-        guideBox.visibility = View.VISIBLE
-        guide?.refreshEpg()
-    }
-
-    private fun closeGuide() {
-        guideMode = false
-        guide?.pause()
-        guideBox.visibility = View.GONE
-        home?.view()?.visibility = View.VISIBLE
-        home?.resume()
-    }
-
-    /** v2.60 — guide me row click → TiviMate player (guide ki filtered list ke saath). */
-    private fun playFromGuide(ch: Channel) {
-        val list = guide?.currentList() ?: return
-        val i = list.indexOfFirst { it.url == ch.url && it.name == ch.name }
-        if (i >= 0) open(list, i)
-    }
-
     /** v2.60 — guide ka Search row: TV-keyboard dialog → guide filter.
      *  v2.80 — purani query PREFILL (edit/clear asaan); khali "Search" = search clear. */
     private fun guideSearchDialog() {
         val et = EditText(this)
         et.hint = "Channel ka naam… (khali = search clear)"
         et.setSingleLine(true)
-        et.setText(guide?.currentQuery() ?: "")
+        et.setText(home?.currentQuery() ?: "")
         android.app.AlertDialog.Builder(this)
             .setTitle("Channel dhundo")
             .setView(et)
-            .setPositiveButton("Search") { _, _ -> val q = et.text.toString(); guide?.search(q); home?.setQuery(q) }
+            .setPositiveButton("Search") { _, _ -> home?.setQuery(et.text.toString()) }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
     override fun onPause() {
         super.onPause()
-        guide?.pause()   // preview player release (TiviGuide)
-        home?.pause()    // v2.87 — home preview bhi
+        home?.pause()    // home preview release
     }
 
     override fun onResume() {
         super.onResume()
-        if (guideMode) guide?.resume() else home?.resume()   // v2.87 — jo screen dikh rahi hai
+        home?.resume()
         // v2.81 — wapas aane par EPG bhi fresh rakho (epgEnsure khud 6h TTL guard karta hai)
         if (iptvMaster.isNotEmpty()) App.inst.io.launch { Iptv.epgEnsure(this@IptvBrowseActivity, iptvMaster) }
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_MENU) { reload(); return true }
-        // v2.87 — guide (EPG) mode se BACK = wapas naye home par
-        if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_BACK && guideMode) { closeGuide(); return true }
-        // v2.80 — search chalu ho to BACK pehle usse clear kare (TiviMate jaisa); dobara BACK = screen band
-        if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_BACK && guide?.backClearsSearch() == true) return true
+        // v2.80 — search chalu ho to BACK pehle usse clear kare; dobara BACK = screen band
+        if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_BACK && home?.backClearsSearch() == true) return true
         if (e.action == KeyEvent.ACTION_DOWN && e.keyCode == KeyEvent.KEYCODE_BACK && home?.backClearsSearch() == true) return true
         return super.dispatchKeyEvent(e)
     }
