@@ -312,12 +312,12 @@ object Iptv {
                     val now = System.currentTimeMillis()
                     if (now - lastUi >= 2000) {
                         lastUi = now
-                        synchronized(epgLock) { for ((k, v) in partial) epg[k] = v.toList() }
+                        synchronized(epgLock) { for ((k, v) in partial) epg[k] = v.toMutableList() }
                         main.post { onEpg?.invoke() }
                     }
                 }
                 try { st.close() } catch (_: Throwable) {}
-                synchronized(epgLock) { for ((k, v) in m) epg[k] = v.toList() }   // tail bhi merge
+                synchronized(epgLock) { for ((k, v) in m) epg[k] = v.toMutableList() }   // tail bhi merge
                 main.post { onEpg?.invoke() }
             }
             pool.shutdown()
