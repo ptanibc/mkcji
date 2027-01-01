@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FF000000">
-    <androidx.media3.ui.PlayerView android:id="@+id/pv" android:layout_width="match_parent" android:layout_height="match_parent" android:focusable="false"/>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res/auto" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FF000000">
+    <!-- v2.92 — TEXTUREVIEW: SurfaceView par frame ghosting/tearing (ek hi frame ke do
+         tukde dikhte the — user ka photo) kai Mi/Redmi devices par hota hai; TextureView
+         GPU-drawn hai, ghost nahi banata. Resize FIT: koi crop/stretch nahi. -->
+    <androidx.media3.ui.PlayerView android:id="@+id/pv" android:layout_width="match_parent" android:layout_height="match_parent" android:focusable="false" app:surface_type="texture_view" app:resize_mode="fit"/>
     <FrameLayout android:id="@+id/controls" android:layout_width="match_parent" android:layout_height="match_parent">
         <View android:layout_width="match_parent" android:layout_height="120dp" android:background="@drawable/shade_top"/>
         <View android:layout_width="match_parent" android:layout_height="180dp" android:background="@drawable/shade_bottom"/>
