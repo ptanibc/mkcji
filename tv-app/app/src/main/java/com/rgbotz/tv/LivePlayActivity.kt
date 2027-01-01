@@ -84,12 +84,7 @@ class LivePlayActivity : BaseActivity() {
         @Volatile var queue: List<Channel> = emptyList()
     }
 
-    private val hide = Runnable {
-        if (player?.isPlaying == true) {
-            controls.visibility = View.GONE
-            showEpgStrip()   // v2.91 — controls gaye to niche EPG strip (8s baad apne aap hat)
-        }
-    }
+    private val hide = Runnable { if (player?.isPlaying == true) controls.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,6 +98,20 @@ class LivePlayActivity : BaseActivity() {
         pvBox = findViewById(R.id.pvBox)
         tv = findViewById(R.id.tv)
         tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyVideoAspect() }
+        // v2.93 — IPTV jesa overlay wiring (widgets layout me pehle se hain, ab code use karta hai)
+        tmClock = findViewById(R.id.tmClock)
+        tmNum = findViewById(R.id.tmNum)
+        tmNumBox = findViewById(R.id.tmNumBox)
+        tmLogo = findViewById(R.id.tmLogo)
+        tmName = findViewById(R.id.tmName)
+        tmNow = findViewById(R.id.tmNow)
+        tmNext = findViewById(R.id.tmNext)
+        tmProg = findViewById(R.id.tmProg)
+        tmPause = findViewById(R.id.tmPause)
+        tmPause.setOnClickListener { togglePlay() }
+        controls.visibility = View.GONE          // IPTV jaisa: purane buttons nahi — TiviMate banner
+        tmClock.visibility = View.VISIBLE        // clock top-right hamesha
+        h.post(tmClockT)
         controls = findViewById(R.id.controls)
         loading = findViewById(R.id.loading)
         loadingText = findViewById(R.id.loadingText)
@@ -507,7 +516,7 @@ class LivePlayActivity : BaseActivity() {
         override fun onPlaybackStateChanged(state: Int) {
             loading.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
             if (state == Player.STATE_READY) {
-                controls.visibility = View.VISIBLE; btnPlay.requestFocus(); poke()
+                poke()   // v2.93 — IPTV jaisa: TiviMate panel show (purane controls nahi)
             }
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -705,61 +714,62 @@ class LivePlayActivity : BaseActivity() {
 
     private fun poke() {
         h.removeCallbacks(hide); h.postDelayed(hide, 5000)
-        // v2.91 — user interact kar raha hai: EPG strip turant hat (controls/tm ke saath na lade)
-        epgStrip?.let { it.animate().alpha(0f).setDuration(200).withEndAction { it.visibility = android.view.View.GONE }.start() }
-        h.removeCallbacks(epgStripHide)
+        showTm()   // v2.93 — IPTV jaisa: har interaction par TiviMate panel (+EPG), 6s auto-hide
     }
 
-    // v2.91 — LIVE TV EPG strip: channel play hone par NICHE ab-chal-raha program + Next.
-    // "agar wha ke server me ho tabh hi" — EPG data na ho (Iptv.hasEpg() false ya is channel
-    // ka program na mile) to KUCH NAHI dikhta. 8s baad apne aap hat jata hai.
-    private var epgStrip: android.widget.LinearLayout? = null
-    private val epgStripHide = Runnable {
-        epgStrip?.animate()?.alpha(0f)?.setDuration(300)?.withEndAction { epgStrip?.visibility = android.view.View.GONE }?.start()
-    }
-
-    private fun showEpgStrip() {
-        if (!Iptv.hasEpg()) return
-        val c = ch
-        val now = System.currentTimeMillis()
-        val p = Iptv.programAt(c, now) ?: return
-        var l = epgStrip
-        if (l == null) {
-            val den = resources.displayMetrics.density
-            fun d(v: Int) = (v * den).toInt()
-            l = android.widget.LinearLayout(this).apply {
-                orientation = android.widget.LinearLayout.VERTICAL
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(0xE6121620.toInt()); cornerRadius = 12 * den
-                }
-                setPadding(d(14), d(10), d(14), d(10))
-            }
-            val t1 = TextView(this).apply {
-                textSize = 13f; setTextColor(android.graphics.Color.WHITE)
-                setTypeface(typeface, android.graphics.Typeface.BOLD); Fonts.apply(this)
-            }
-            val t2 = TextView(this).apply {
-                textSize = 11.5f; setTextColor(android.graphics.Color.parseColor("#9AA6B4")); Fonts.apply(this)
-            }
-            l.addView(t1); l.addView(t2)
-            l.tag = t1 to t2
-            (findViewById<ViewGroup>(android.R.id.content)).addView(
-                l, android.widget.FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { gravity = android.view.Gravity.BOTTOM; setMargins(d(18), 0, d(18), d(22)) })
-            epgStrip = l
+    // v2.93 — IPTV PLAYER JESA OVERLAY ("same, only player with epg"): TiviMate banner
+    // (channel num + logo + naam + ab-chal-raha/Next EPG + progress + pause) + clock top-right.
+    // EPG lines SIRF EPG data hone par (Live TV ke worker servers EPG nahi dete — shared
+    // sflex/Jio EPG store se naam-match hota hai; data na ho to EPG lines chhup jaati hain).
+    private lateinit var tmClock: TextView
+    private lateinit var tmNum: TextView
+    private lateinit var tmNumBox: TextView
+    private lateinit var tmLogo: ImageView
+    private lateinit var tmName: TextView
+    private lateinit var tmNow: TextView
+    private lateinit var tmNext: TextView
+    private lateinit var tmProg: ProgressBar
+    private lateinit var tmPause: ImageView
+    private val tmHideP = Runnable { tmPanel.visibility = View.GONE }
+    private val tmClockT = object : Runnable {
+        override fun run() {
+            tmClock.text = Iptv.fmtHM(System.currentTimeMillis())
+            h.postDelayed(this, 20_000)
         }
-        val (t1, t2) = l.tag as Pair<TextView, TextView>
-        val min = ((p.en - now).coerceAtLeast(0)) / 60000
-        t1.text = "▶  ${p.t}"
-        t2.text = "${Iptv.fmtHM(p.st)} – ${Iptv.fmtHM(p.en)}  ·  $min min left" +
-            (Iptv.programNext(c, p.en)?.let { "   ·   Next: ${it.t.take(32)}" } ?: "")
-        l.alpha = 0f; l.visibility = android.view.View.VISIBLE
-        l.animate().alpha(1f).setDuration(250).start()
-        h.removeCallbacks(epgStripHide)
-        h.postDelayed(epgStripHide, 8000)
     }
-    private fun showControls() { controls.visibility = View.VISIBLE; btnPlay.requestFocus(); poke() }
+
+    /** IPTV jaisa TiviMate panel — EPG lines sirf data hone par. */
+    private fun showTm() {
+        val now = System.currentTimeMillis()
+        tmNumBox.text = "${index + 1}"
+        tmName.text = ch.name
+        IptvLogo.load(tmLogo, ch.logo)
+        val p = Iptv.programAt(ch, now)
+        when {
+            p != null -> {
+                tmNow.text = "${Iptv.fmtHM(p.st)} - ${Iptv.fmtHM(p.en)}   ${p.t.take(48)}"
+                tmProg.max = ((p.en - p.st) / 1000).toInt().coerceAtLeast(1)
+                tmProg.progress = ((now - p.st) / 1000).toInt().coerceIn(0, tmProg.max)
+                val nx = Iptv.programNext(ch, p.en)
+                tmNext.text = if (nx != null) "Next  ${Iptv.fmtHM(nx.st)}   ${nx.t.take(48)}" else ""
+            }
+            Iptv.hasEpg() -> {
+                tmNow.text = "No information"; tmNext.text = ""
+                tmProg.max = 1; tmProg.progress = 0
+            }
+            else -> {
+                tmNow.text = ""; tmNext.text = ""
+                tmProg.max = 1; tmProg.progress = 0
+            }
+        }
+        tmPanel.visibility = View.VISIBLE
+        h.removeCallbacks(tmHideP)
+        h.postDelayed(tmHideP, 6000)
+        tmPause.requestFocus()
+    }
+
+    private fun hideTm() { tmPanel.visibility = View.GONE }
+    private fun showControls() { poke() }   // v2.93 — IPTV jaisa: controls nahi, TiviMate panel
 
     private fun zap(delta: Int) {
         val q = queue
@@ -799,7 +809,7 @@ class LivePlayActivity : BaseActivity() {
     override fun onBackPressed() {
         when {
             errorPanel.visibility == View.VISIBLE -> finish()
-            controls.visibility == View.VISIBLE && player?.isPlaying == true -> controls.visibility = View.GONE
+            tmPanel.visibility == View.VISIBLE -> hideTm()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
