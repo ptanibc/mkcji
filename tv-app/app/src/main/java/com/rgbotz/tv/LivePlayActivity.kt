@@ -28,7 +28,6 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -47,7 +46,9 @@ class LivePlayActivity : BaseActivity() {
     private lateinit var ch: Channel
     private var index = 0
     private var player: ExoPlayer? = null
-    private lateinit var pv: PlayerView
+    // v2.92 — PlayerView (SurfaceView ghosting) ki jagah seedha TextureView + letterbox
+    private lateinit var pvBox: android.widget.FrameLayout
+    private lateinit var tv: android.view.TextureView
     private lateinit var controls: View
     private lateinit var loading: View
     private lateinit var loadingText: TextView
@@ -99,15 +100,16 @@ class LivePlayActivity : BaseActivity() {
         index = (intent.getIntExtra("index", 0).coerceIn(0, queue.size - 1))
         // LiveTvActivity section bhejta hai (0..3 = TV, 4 = IPTV); purane builds ke liye pref fallback
         section = intent.getIntExtra("server", app.prefs.tvServer.coerceIn(0, Channels.TV_SERVER_LAST))
-        pv = findViewById(R.id.pv)
+        pvBox = findViewById(R.id.pvBox)
+        tv = findViewById(R.id.tv)
+        tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyVideoAspect() }
         controls = findViewById(R.id.controls)
         loading = findViewById(R.id.loading)
         loadingText = findViewById(R.id.loadingText)
         errorPanel = findViewById(R.id.errorPanel)
         errorText = findViewById(R.id.errorText)
         btnPlay = findViewById(R.id.btnPlay)
-        pv.useController = false
-        pv.keepScreenOn = true  // view-level bhi — Mi TV jaise devices ke liye double safety
+        pvBox.keepScreenOn = true  // view-level bhi — Mi TV jaise devices ke liye double safety
         listOf(R.id.btnPrev, R.id.btnPlay, R.id.btnNext).forEach { Focus.grow(findViewById(it), 1.12f) }
         findViewById<View>(R.id.btnPlay).setOnClickListener { togglePlay() }
         findViewById<View>(R.id.btnPrev).setOnClickListener { zap(-1) }
@@ -423,7 +425,9 @@ class LivePlayActivity : BaseActivity() {
             .setMediaSourceFactory(factory)
             .build()
         player = p
-        pv.player = p
+        // v2.92 — video TextureView par (ghosting fix); aspect onVideoSizeChanged se
+        p.setVideoTextureView(tv)
+        applyVideoAspect()
         p.addListener(listener)
         val item = MediaItem.Builder()
         item.setUri(url)
@@ -508,6 +512,11 @@ class LivePlayActivity : BaseActivity() {
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             btnPlay.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        }
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            applyVideoAspect(
+                (videoSize.width * videoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1),
+                videoSize.height.coerceAtLeast(1))
         }
         override fun onPlayerError(error: PlaybackException) {
             // v2.78 — DRM-class error par ClearKey cache invalidate (keys rotate hue honge)
@@ -678,6 +687,22 @@ class LivePlayActivity : BaseActivity() {
 
     // ---------- controls ----------
     private fun togglePlay() { val p = player ?: return; if (p.isPlaying) p.pause() else p.play(); poke() }
+    /** v2.92 — TextureView par letterbox (video view ko stretch na kare) — video size
+     *  onVideoSizeChanged se aata hai; layout change par bhi re-apply hota hai. */
+    private var vidW = 0
+    private var vidH = 0
+    private fun applyVideoAspect(w: Int = vidW, h: Int = vidH) {
+        vidW = w; vidH = h
+        if (!this::tv.isInitialized || w == 0 || h == 0) return
+        val vw = tv.width.toFloat(); val vh = tv.height.toFloat()
+        if (vw == 0f || vh == 0f) return
+        val scale = minOf(vw / w, vh / h)
+        val m = android.graphics.Matrix()
+        m.setScale(scale, scale)
+        m.postTranslate((vw - w * scale) / 2f, (vh - h * scale) / 2f)
+        tv.setTransform(m)
+    }
+
     private fun poke() {
         h.removeCallbacks(hide); h.postDelayed(hide, 5000)
         // v2.91 — user interact kar raha hai: EPG strip turant hat (controls/tm ke saath na lade)
