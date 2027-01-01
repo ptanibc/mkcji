@@ -64,9 +64,11 @@ class IptvHome(
     private var master: List<Channel> = emptyList()
     private var cats: List<Pair<String, Int>> = emptyList()
     private var selCat = "All"
+    private var selPls: String? = null   // v2.88 — MULTIPLE PLAYLISTS: pill se select
     private var query = ""
     private var focusPos = 0
     private var shown: List<Channel> = emptyList()
+    private var baseList: List<Channel> = emptyList()   // v2.88 — playlist-filtered
 
     private lateinit var root: LinearLayout
     private lateinit var sideList: RecyclerView
@@ -87,6 +89,7 @@ class IptvHome(
     private lateinit var btnWatch: TextView
     private lateinit var btnFav: TextView
     private lateinit var clock: TextView
+    private lateinit var plsPill: TextView
 
     private val sideAd = SideAdapter()
     private val chAd = ChAdapter()
@@ -140,24 +143,32 @@ class IptvHome(
             setPadding(dp(14), dp(8), dp(14), dp(8))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56))
         }
-        val logo = ImageView(act).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(88), dp(50)).apply { marginEnd = dp(10) }
-            setImageResource(R.drawable.banner)
-            clipToOutline = true
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat())
-                }
-            }
+        // v2.88 — logo IMAGE hata diya (user: "upar logo mat lagao bss RC TV likh do")
+        val wordmark = TextView(act).apply {
+            val ss = android.text.SpannableString("RC TV")
+            ss.setSpan(android.text.style.ForegroundColorSpan(Color.WHITE), 0, 3, 0)
+            ss.setSpan(android.text.style.ForegroundColorSpan(Color.parseColor("#FF7A2F")), 3, 6, 0)
+            setText(ss)
+            textSize = 20f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            Fonts.apply(this)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) }
         }
-        bar.addView(logo)
+        bar.addView(wordmark)
         val sp = View(act)
         bar.addView(sp, LinearLayout.LayoutParams(0, 1, 1f))
         val search = pill("⌕  Search", cCard)
         search.isFocusable = true; search.isClickable = true
-        search.setOnFocusChangeListener { v, f -> v.background = rrect(if (f) cSel else cCard, dp(20)) }
+        search.setOnFocusChangeListener { v, f -> microFocus(v, f); v.background = rrect(if (f) cSel else cCard, dp(20)) }
         search.setOnClickListener { onSearch() }
         bar.addView(search)
+        // v2.88 — MULTIPLE PLAYLISTS: NextGenTV jaisa chhota "name ⌄" dropdown pill —
+        // click par selector dialog, list usi playlist ki dikhti hai
+        plsPill = pill("All Playlists ⌄", cCard)
+        plsPill.isFocusable = true; plsPill.isClickable = true
+        plsPill.setOnFocusChangeListener { v, f -> microFocus(v, f); v.background = rrect(if (f) cSel else cCard, dp(20)) }
+        plsPill.setOnClickListener { pickPlaylist() }
+        bar.addView(plsPill)
         clock = txt("", 13f, cTxt, true)
         clock.setPadding(dp(14), 0, dp(4), 0)
         bar.addView(clock)
@@ -206,6 +217,8 @@ class IptvHome(
             layoutManager = LinearLayoutManager(act)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             isVerticalScrollBarEnabled = false
+            itemAnimator = null                       // v2.88 — notifyDataSetChanged par jank nahi
+            setItemViewCacheSize(8)                    // v2.88 — scroll par recycled rows smooth
             adapter = chAd
         }
         center.addView(chList)
@@ -227,7 +240,10 @@ class IptvHome(
             background = rrect(cCard, dp(12))
             layoutParams = LinearLayout.LayoutParams(dp(220), dp(46)).apply { topMargin = dp(14) }
         }
-        addBtn.setOnFocusChangeListener { v, f -> v.background = rrect(if (f) cSel else cCard, dp(12)) }
+        addBtn.setOnFocusChangeListener { v, f ->
+            microFocus(v, f)
+            v.background = rrect(if (f) cSel else cCard, dp(12))
+        }
         addBtn.setOnClickListener { onAdd() }
         emptyBox.addView(addBtn)
         center.addView(emptyBox)
@@ -333,16 +349,18 @@ class IptvHome(
         isFocusable = true; isClickable = true
         background = rrect(bg, dp(22))
         layoutParams = LinearLayout.LayoutParams(dp(128), dp(46))
-        setOnFocusChangeListener { v, f -> v.background = rrect(if (f) Color.parseColor("#3D6BFF") else bg, dp(22)) }
+        setOnFocusChangeListener { v, f ->
+            microFocus(v, f)
+            v.background = rrect(if (f) Color.parseColor("#3D6BFF") else bg, dp(22))
+        }
     }
 
     // ---------------- data ----------------
 
     fun setData(m: List<Channel>) {
         master = m
-        val counts = LinkedHashMap<String, Int>()
-        for (ch in master) counts[ch.category] = (counts[ch.category] ?: 0) + 1
-        cats = counts.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
+        // v2.88 — selected playlist delete ho gayi ho to reset
+        if (selPls != null && Iptv.lists(act).none { it.name == selPls }) selPls = null
         applyFilter()
     }
 
@@ -379,12 +397,33 @@ class IptvHome(
 
     private fun num(ch: Channel): Int = master.indexOfFirst { it === ch } + 1
 
+    /** v2.88 — playlist selector dialog (NextGenTV ke "JioTV+ 2 ⌄" jaisa). */
+    private fun pickPlaylist() {
+        val names = Iptv.lists(act).map { it.name }
+        if (names.isEmpty()) return
+        val items = mutableListOf("All Playlists") + names
+        android.app.AlertDialog.Builder(act)
+            .setTitle("Playlist select karo")
+            .setItems(items.toTypedArray()) { _, w ->
+                selPls = if (w == 0) null else names[w - 1]
+                plsPill.text = (selPls ?: "All Playlists") + " ⌄"
+                selCat = "All"; query = ""
+                applyFilter()
+            }
+            .show()
+    }
+
     private fun applyFilter() {
+        // v2.88 — playlist filter (pill se select) -> categories/counts usi playlist ke
+        baseList = if (selPls == null) master else master.filter { it.tag == selPls }
+        val counts = LinkedHashMap<String, Int>()
+        for (ch in baseList) counts[ch.category] = (counts[ch.category] ?: 0) + 1
+        cats = counts.entries.sortedBy { it.key.lowercase() }.map { it.key to it.value }
         shown = when {
-            query.isNotEmpty() -> master.filter { it.name.lowercase().contains(query.lowercase()) }
-            selCat == "★ Favourites" -> master.filter { isFav(it) }
-            selCat == "All" -> master
-            else -> master.filter { it.category == selCat }
+            query.isNotEmpty() -> baseList.filter { it.name.lowercase().contains(query.lowercase()) }
+            selCat == "★ Favourites" -> baseList.filter { isFav(it) }
+            selCat == "All" -> baseList
+            else -> baseList.filter { it.category == selCat }
         }
         if (focusPos >= shown.size) focusPos = 0
         val label = when {
@@ -437,7 +476,7 @@ class IptvHome(
             val isAll = i == 0
             val isFavR = i == 1
             val name = if (isAll) "All Channels" else if (isFavR) "Favourites" else cats[i - 2].first
-            val count = if (isAll) master.size else if (isFavR) master.count { isFav(it) } else cats[i - 2].second
+            val count = if (isAll) baseList.size else if (isFavR) baseList.count { isFav(it) } else cats[i - 2].second
             val key = if (isAll) "All" else if (isFavR) "★ Favourites" else cats[i - 2].first
             val sel = key == selCat && query.isEmpty()
             h.ic.text = catIcon(key)
@@ -446,7 +485,10 @@ class IptvHome(
             h.count.setTextColor(if (sel) Color.WHITE else cDim)
             h.name.setTextColor(if (sel) Color.WHITE else cTxt)
             h.itemView.background = if (sel) rrect(cSel, dp(10)) else null
-            h.itemView.setOnFocusChangeListener { v, f -> v.background = rrect(if (f || sel) cSel else Color.parseColor("#101620"), dp(10)) }
+            h.itemView.setOnFocusChangeListener { v, f ->
+                microFocus(v, f)
+                v.background = rrect(if (f || sel) cSel else Color.parseColor("#101620"), dp(10))
+            }
             h.itemView.setOnClickListener {
                 selCat = if (selCat == key) "All" else key
                 query = ""
@@ -492,6 +534,7 @@ class IptvHome(
             h.star.text = if (isFav(ch)) "★" else ""
             IptvLogo.load(h.logo, ch.logo)
             h.itemView.setOnFocusChangeListener { v, f ->
+                microFocus(v, f)
                 v.background = if (f) rrect(cSel, dp(12)) else null
                 if (f) {
                     focusPos = h.bindingAdapterPosition
@@ -632,6 +675,12 @@ class IptvHome(
             if (maxLines > 0) setMaxLines(maxLines)
             Fonts.apply(this)
         }
+
+    /** v2.88 — MICRO-INTERACTION: focus par halka scale-pop (property animator — TV par sasta). */
+    private fun microFocus(v: View, f: Boolean) {
+        v.animate().scaleX(if (f) 1.045f else 1f).scaleY(if (f) 1.045f else 1f)
+            .setDuration(120).start()
+    }
 
     private fun rrect(color: Int, rDp: Int): GradientDrawable =
         GradientDrawable().apply { setColor(color); cornerRadius = dp(rDp).toFloat() }
