@@ -109,10 +109,10 @@ class LivePlayActivity : BaseActivity() {
         tmProg = findViewById(R.id.tmProg)
         tmPause = findViewById(R.id.tmPause)
         tmPause.setOnClickListener { togglePlay() }
-        controls.visibility = View.GONE          // IPTV jaisa: purane buttons nahi — TiviMate banner
         tmClock.visibility = View.VISIBLE        // clock top-right hamesha
         h.post(tmClockT)
         controls = findViewById(R.id.controls)
+        controls.visibility = View.GONE          // v2.94 — IPTV jaisa: purane buttons nahi (binding ke BAAD!)
         loading = findViewById(R.id.loading)
         loadingText = findViewById(R.id.loadingText)
         errorPanel = findViewById(R.id.errorPanel)

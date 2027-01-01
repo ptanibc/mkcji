@@ -341,8 +341,11 @@ object Iptv {
                     main.post { onEpg?.invoke() }
                 } else {
                     epgErr = ("EPG load fail - " + tried.toString()).take(180)
-                    if (epgErr != lastReported) {
+                    // v2.94 — DEDUPE: same device par same error ek baar hi bot jaye
+                    // (in-process lastReported + prefs me persisted — restart par bhi na duhrae)
+                    if (epgErr != lastReported && epgErr != App.inst.prefs.epgErrReported) {
                         lastReported = epgErr
+                        App.inst.prefs.epgErrReported = epgErr
                         try { Report.send("iptv_epg", "IPTV EPG load fail", epgErr) } catch (_: Throwable) {}
                     }
                     main.post { onEpg?.invoke() }

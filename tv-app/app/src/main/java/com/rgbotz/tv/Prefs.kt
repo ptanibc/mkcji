@@ -97,6 +97,10 @@ class Prefs(ctx: Context) {
     var iptvFavsSeeded: Boolean
         get() = sp.getBoolean("iptvFavsSeeded", false)
         set(v) { sp.edit().putBoolean("iptvFavsSeeded", v).apply() }
+    /** v2.94 — EPG fail report dedupe: same error ek baar bot ja chuka to dobara nahi (restart bhi). */
+    var epgErrReported: String
+        get() = sp.getString("epgErrReported", "") ?: ""
+        set(v) { sp.edit().putString("epgErrReported", v).apply() }
 
     fun pos(id: Long): Long = sp.getLong("pos_$id", 0)
     fun dur(id: Long): Long = sp.getLong("dur_$id", 0)
