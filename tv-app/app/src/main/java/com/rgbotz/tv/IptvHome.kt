@@ -146,7 +146,7 @@ class IptvHome(
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, dp(8))
+                    o.setRoundRect(0, 0, v.width, v.height, dp(8).toFloat())
                 }
             }
         }
@@ -244,7 +244,7 @@ class IptvHome(
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(v: View, o: android.graphics.Outline) {
-                    o.setRoundRect(0, 0, v.width, v.height, dp(12))
+                    o.setRoundRect(0, 0, v.width, v.height, dp(12).toFloat())
                 }
             }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(218))
