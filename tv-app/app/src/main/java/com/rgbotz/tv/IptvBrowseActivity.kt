@@ -165,8 +165,8 @@ class IptvBrowseActivity : BaseActivity() {
         // kaam nahi kar raha"). Ab sirf non-empty EditText text guide ko jata hai, warna
         // guide apna query/favourites state khud rakhta hai.
         val q = search.text.toString().trim()
-        if (q.isNotEmpty()) guide?.search(q)
-        sub.text = "${guide?.currentList()?.size ?: 0} channels · IPTV (TiviMate guide)"
+        if (q.isNotEmpty()) home?.setQuery(q)
+        sub.text = "${home?.currentList()?.size ?: 0} channels · IPTV"
         return
     }
 
