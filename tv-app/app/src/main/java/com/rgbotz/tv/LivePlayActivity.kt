@@ -730,7 +730,6 @@ class LivePlayActivity : BaseActivity() {
     private lateinit var tmNext: TextView
     private lateinit var tmProg: ProgressBar
     private lateinit var tmPause: ImageView
-    private val tmHideP = Runnable { tmPanel.visibility = View.GONE }
     private val tmClockT = object : Runnable {
         override fun run() {
             tmClock.text = Iptv.fmtHM(System.currentTimeMillis())
@@ -768,7 +767,6 @@ class LivePlayActivity : BaseActivity() {
         tmPause.requestFocus()
     }
 
-    private fun hideTm() { tmPanel.visibility = View.GONE }
     private fun showControls() { poke() }   // v2.93 — IPTV jaisa: controls nahi, TiviMate panel
 
     private fun zap(delta: Int) {
