@@ -35,6 +35,14 @@ class App : Application() {
         lib = Library(td)
         // IPTV 6-ghante background playlist sync (naya com.rctv.iptv module — #33)
         com.rctv.iptv.IptvSyncWorker.schedule(this)
+        // v2.89 — EPG app-START par prefetch (user: "epg load me bahut time lagta hai"):
+        // cached channels se epgEnsure (6h TTL guard) — IPTV kholte hi programs ready milte hain.
+        io.launch {
+            try {
+                val cached = IptvNet.loadCache(this@App)
+                if (cached.isNotEmpty()) Iptv.epgEnsure(this@App, cached)
+            } catch (_: Throwable) {}
+        }
         // Remote server set hai to embedded Python server start hi nahi hota — memory bachi, net bhi.
         if (hasApi && prefs.serverUrl.isBlank()) startServer()
         Thread {

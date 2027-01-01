@@ -52,6 +52,7 @@ class IptvHome(
     private val onOpenGuide: () -> Unit,
     private val onSearch: () -> Unit,
     private val onAdd: () -> Unit,
+    private val onRemove: () -> Unit,
 ) {
     private val cBg = Color.parseColor("#0B0E14")
     private val cCard = Color.parseColor("#161C26")
@@ -147,7 +148,7 @@ class IptvHome(
         val wordmark = TextView(act).apply {
             val ss = android.text.SpannableString("RC TV")
             ss.setSpan(android.text.style.ForegroundColorSpan(Color.WHITE), 0, 3, 0)
-            ss.setSpan(android.text.style.ForegroundColorSpan(Color.parseColor("#FF7A2F")), 3, 6, 0)
+            ss.setSpan(android.text.style.ForegroundColorSpan(Color.parseColor("#FF7A2F")), 3, ss.length, 0)
             setText(ss)
             textSize = 20f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
@@ -173,6 +174,14 @@ class IptvHome(
         clock.setPadding(dp(14), 0, dp(4), 0)
         bar.addView(clock)
         bar.addView(pill("IPTV", cCard))
+        // v2.89 — top-right gear: in-app ADD/REMOVE playlist wapas (user: "setting icon dalo or wha daal do")
+        val gear = pill("⚙", cCard).apply {
+            isFocusable = true; isClickable = true
+            setOnFocusChangeListener { v, f -> microFocus(v, f); v.background = rrect(if (f) cSel else cCard, dp(20)) }
+            setOnClickListener { settingsMenu() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginStart = dp(8) }
+        }
+        bar.addView(gear)
         return bar
     }
 
@@ -396,6 +405,16 @@ class IptvHome(
     private fun isFav(ch: Channel) = App.inst.prefs.iptvFavs.contains(ch.name.lowercase().trim())
 
     private fun num(ch: Channel): Int = master.indexOfFirst { it === ch } + 1
+
+    /** v2.89 — top-right gear menu: in-app playlist add/remove. */
+    private fun settingsMenu() {
+        val items = mutableListOf("＋  Playlist add karo")
+        if (Iptv.lists(act).isNotEmpty()) items.add("✕  Playlist remove karo")
+        android.app.AlertDialog.Builder(act)
+            .setTitle("IPTV settings")
+            .setItems(items.toTypedArray()) { _, w -> if (w == 0) onAdd() else onRemove() }
+            .show()
+    }
 
     /** v2.88 — playlist selector dialog (NextGenTV ke "JioTV+ 2 ⌄" jaisa). */
     private fun pickPlaylist() {

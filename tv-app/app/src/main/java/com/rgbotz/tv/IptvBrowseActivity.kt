@@ -98,7 +98,8 @@ class IptvBrowseActivity : BaseActivity() {
             { ch -> playFromHome(ch) },
             { openGuide() },
             { guideSearchDialog() },
-            { addDialog() })
+            { addDialog() },
+            { removeDialog() })
         addContentView(home!!.view(), android.view.ViewGroup.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.MATCH_PARENT))

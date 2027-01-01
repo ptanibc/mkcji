@@ -299,16 +299,29 @@ object Iptv {
         }
         if (want.isEmpty()) return
         App.inst.io.launch {
-            val m = HashMap<String, MutableList<IptvProg>>()
-            for (u in urls) {
-                // v2.83 — stream-parse + .gz auto-gunzip (sflex x-tvg-url = epg.xml.gz)
+            // v2.89 — SPEED: har EPG url APNA thread (parallel) + parse ke DORAAN partial UI
+            // updates (2s throttle) — bade epg.xml.gz me poora parse khatam hone ka intezaar
+            // na ho, programs screen par dheere-dheere bharne lagte hain. App.start par bhi prefetch.
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, urls.size).coerceAtLeast(1))
+            for (u in urls) pool.execute {
+                val m = HashMap<String, MutableList<IptvProg>>()
                 val st = try { epgStream(u) } catch (_: Throwable) { null }
-                if (st != null) {
-                    parseEpg(st, want, m)
-                    try { st.close() } catch (_: Throwable) {}
+                if (st == null) return@execute
+                var lastUi = 0L
+                parseEpg(st, want, m) { partial ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastUi >= 2000) {
+                        lastUi = now
+                        synchronized(epgLock) { for ((k, v) in partial) epg[k] = v.toList() }
+                        main.post { onEpg?.invoke() }
+                    }
                 }
+                try { st.close() } catch (_: Throwable) {}
+                synchronized(epgLock) { for ((k, v) in m) epg[k] = v.toList() }   // tail bhi merge
+                main.post { onEpg?.invoke() }
             }
-            synchronized(epgLock) { epg = m; epgTs = System.currentTimeMillis() }
+            pool.shutdown()
+            synchronized(epgLock) { epgTs = System.currentTimeMillis() }
             main.post { onEpg?.invoke() }
         }
     }
@@ -349,13 +362,15 @@ object Iptv {
         return "${hm(cur.st)} ${cur.t.take(44)}" + (nx?.let { "  ▸ ${it.take(26)}" } ?: "")
     }
 
-    private fun parseEpg(raw: java.io.InputStream, want: Set<String>, out: HashMap<String, MutableList<IptvProg>>) {
+    private fun parseEpg(raw: java.io.InputStream, want: Set<String>, out: HashMap<String, MutableList<IptvProg>>,
+                         onPartial: ((Map<String, MutableList<IptvProg>>) -> Unit)? = null) {
         try {
             val xp = XmlPullParserFactory.newInstance().newPullParser()
             // v2.83 — stream parse: bade .xml.gz par bhi OOM nahi (poora text memory me nahi)
             xp.setInput(java.io.BufferedInputStream(raw, 64 * 1024), null)
             var ev = xp.eventType
             var key = ""; var st = 0L; var en = 0L; var sb: StringBuilder? = null; var inT = false
+            var scanned = 0   // v2.89 — partial-update counter
             while (ev != XmlPullParser.END_DOCUMENT) {
                 when (ev) {
                     XmlPullParser.START_TAG -> when (xp.name) {
@@ -364,6 +379,9 @@ object Iptv {
                             st = tvTime(xp.getAttributeValue(null, "start"))
                             en = tvTime(xp.getAttributeValue(null, "stop"))
                             sb = null; inT = false
+                            // v2.89 — har 20k programmes par partial UI update (throttle upar hota hai)
+                            scanned++
+                            if (onPartial != null && scanned % 20000 == 0) onPartial(out)
                         }
                         "title" -> if (st > 0 && key.isNotEmpty()) { inT = true; sb = StringBuilder() }
                     }
