@@ -377,6 +377,9 @@ object Iptv {
     private val jioEpgFetched = HashSet<String>()
     @Volatile private var jioErrReported = false
     private const val JIO_EPG_URL = "https://jiotv.data.cdn.jio.com/apis/v1.3/getepg/get?channel_id="
+    /** v2.95 — PlusTV APK ke dex strings se nikala x-api-key (getepg isi key se 200 hota hai —
+     *  bina key ke 401 XHTML error page aata tha, user ki report). */
+    private const val JIO_EPG_API_KEY = "l7xx75e822925f184370b2e25170c5d5820a"
 
     /** Live TV channel ka Jio EPG on-demand fetch (jio numeric id wale channels par). */
     fun jioEpgFor(ch: Channel, onDone: (() -> Unit)? = null) {
@@ -385,7 +388,10 @@ object Iptv {
         jioEpgFetched.add(id)
         App.inst.io.launch {
             try {
-                val body = IptvNet.getTextOk(JIO_EPG_URL + id + "&offset=0&langId=1", IptvNet.JIO_UA, 20_000)
+                // v2.95 — PlusTV jaisa: x-api-key header + jio query params (401 isi wajah se tha)
+                val url = JIO_EPG_URL + id + "&offset=0&langId=1&os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F"
+                val body = IptvNet.getTextOk(url, IptvNet.JIO_UA, 20_000,
+                    mapOf("x-api-key" to JIO_EPG_API_KEY, "Accept" to "application/json"))
                 val arr = JSONObject(body).optJSONArray("epg")
                 val list = mutableListOf<IptvProg>()
                 if (arr != null) {

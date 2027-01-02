@@ -105,12 +105,14 @@ object IptvNet {
             }
         })
         .build()
-    fun getTextOk(url: String, ua: String, timeoutMs: Int = 20_000): String {
+    fun getTextOk(url: String, ua: String, timeoutMs: Int = 20_000, headers: Map<String, String> = emptyMap()): String {
         val client = IPTV_HTTP.newBuilder()
             .connectTimeout(12L, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.SECONDS)
             .build()
-        val req = okhttp3.Request.Builder().url(url).header("User-Agent", ua).build()
+        val rb = okhttp3.Request.Builder().url(url).header("User-Agent", ua)
+        for ((k, v) in headers) rb.header(k, v)
+        val req = rb.build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 val body = try { resp.body?.string()?.take(90) } catch (_: Throwable) { null }
