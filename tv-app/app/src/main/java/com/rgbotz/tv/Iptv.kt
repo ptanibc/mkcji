@@ -369,6 +369,77 @@ object Iptv {
     /** EPG data loaded hai? (kisi playlist ka xmltv set + fetch ho chuka) */
     fun hasEpg(): Boolean = synchronized(epgLock) { epg.isNotEmpty() }
 
+    // v2.94 — JIO EPG (user ka dusra app ISI ka use karta hai — libapp.so se nikala):
+    //   https://jiotv.data.cdn.jio.com/apis/v1.3/getepg/get?channel_id=<jio-id>&offset=0&langId=1
+    // Live TV ke worker servers khud EPG nahi bhejte, isliye yahan se channel-id par fetch
+    // hota hai (on-demand, per session) aur shared EPG store me store hota hai — Live TV
+    // tmPanel + IPTV (naam-match) dono me dikh jata hai. Fail = chup (kuch na dikhe).
+    private val jioEpgFetched = HashSet<String>()
+    @Volatile private var jioErrReported = false
+    private const val JIO_EPG_URL = "https://jiotv.data.cdn.jio.com/apis/v1.3/getepg/get?channel_id="
+
+    /** Live TV channel ka Jio EPG on-demand fetch (jio numeric id wale channels par). */
+    fun jioEpgFor(ch: Channel, onDone: (() -> Unit)? = null) {
+        val id = ch.id.trim()
+        if (id.isEmpty() || !id.all { it.isDigit() } || jioEpgFetched.contains(id)) return
+        jioEpgFetched.add(id)
+        App.inst.io.launch {
+            try {
+                val body = IptvNet.getTextOk(JIO_EPG_URL + id + "&offset=0&langId=1", IptvNet.JIO_UA, 20_000)
+                val arr = JSONObject(body).optJSONArray("epg")
+                val list = mutableListOf<IptvProg>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val st = jioTime(o.optString("start_time"))
+                        val en = jioTime(o.optString("end_time"))
+                        val t = o.optString("series_title").ifEmpty { o.optString("programme_desc") }
+                            .ifEmpty { o.optString("episode_title") }.trim()
+                        if (st > 0 && en > st && t.isNotEmpty() && list.size < 200) list.add(IptvProg(st, en, t))
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    synchronized(epgLock) {
+                        epg[normKey(ch.id)] = list
+                        epg[normKey(ch.name)] = list.toMutableList()
+                    }
+                    main.post { onEpg?.invoke() }
+                } else if (!jioErrReported) {
+                    jioErrReported = true
+                    try { Report.send("jio_epg", "Jio EPG khali mila", "channel_id=$id — HTTP ok par epg array khali") } catch (_: Throwable) {}
+                }
+            } catch (t: Throwable) {
+                if (!jioErrReported) {
+                    jioErrReported = true
+                    try { Report.send("jio_epg", "Jio EPG fetch fail", (t.message ?: t.javaClass.simpleName).take(140)) } catch (_: Throwable) {}
+                }
+            }
+            onDone?.invoke()
+        }
+    }
+
+    /** Jio EPG time parse — "2024-01-01T10:00:00[+05:30]" / "20240101100000" / epoch, sab IST. */
+    private fun jioTime(s0: String): Long {
+        val s = s0.trim()
+        if (s.isEmpty()) return 0
+        if (s.all { it.isDigit() }) {
+            if (s.length >= 14) {
+                val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"), Locale.US)
+                cal.clear()
+                cal.set(s.substring(0, 4).toInt(), s.substring(4, 6).toInt() - 1, s.substring(6, 8).toInt(),
+                    s.substring(8, 10).toInt(), s.substring(10, 12).toInt(), s.substring(12, 14).toInt())
+                return cal.timeInMillis
+            }
+            return s.toLongOrNull() ?: 0
+        }
+        val m = Regex("(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2}):(\\d{2})").find(s) ?: return 0
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"), Locale.US)
+        cal.clear()
+        cal.set(m.groupValues[1].toInt(), m.groupValues[2].toInt() - 1, m.groupValues[3].toInt(),
+            m.groupValues[4].toInt(), m.groupValues[5].toInt(), m.groupValues[6].toInt())
+        return cal.timeInMillis
+    }
+
     /** Channel ke programmes (sorted). */
     fun programs(ch: Channel): List<IptvProg> {
         val key = if (ch.id.isNotEmpty()) normKey(ch.id) else ""

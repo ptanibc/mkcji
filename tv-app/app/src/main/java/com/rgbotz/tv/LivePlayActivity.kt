@@ -744,6 +744,12 @@ class LivePlayActivity : BaseActivity() {
         tmName.text = ch.name
         IptvLogo.load(tmLogo, ch.logo)
         val p = Iptv.programAt(ch, now)
+        if (p == null) {
+            // v2.94 — JIO EPG (dusre app ka source): Live TV worker channels ka EPG yahan se
+            // on-demand fetch hota hai; aate hi panel apne aap bhar jata hai (no loop —
+            // per-session fetch cache hai)
+            Iptv.jioEpgFor(ch) { runOnUiThread { if (!isFinishing && !isDestroyed) showTm() } }
+        }
         when {
             p != null -> {
                 tmNow.text = "${Iptv.fmtHM(p.st)} - ${Iptv.fmtHM(p.en)}   ${p.t.take(48)}"
